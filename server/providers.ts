@@ -1,5 +1,5 @@
 import { distanceMeters } from '../src/transit.ts'
-import { trackingFavorites } from '../src/transit.ts'
+import { trackKey, trackingFavorites } from '../src/transit.ts'
 import { approaching, ordered, parseEntryId, short } from '../src/transit.ts'
 import type {
   Arrival,
@@ -779,83 +779,113 @@ export function parseTrips(
     )
 }
 
+function matchingStops(stops: Point[], endpoint: TripEndpoint): Point[] {
+  const real = stops.filter((stop) => !stop.isPass)
+  const byId = endpoint.stationId
+    ? real.filter((stop) => stop.stationId === endpoint.stationId)
+    : []
+  if (byId.length || !endpoint.arsId || !Number(endpoint.arsId)) return byId
+  return real.filter(
+    (stop) =>
+      stop.arsId &&
+      stop.arsId.padStart(5, '0') === endpoint.arsId!.padStart(5, '0'),
+  )
+}
+
 async function tripLive(fav: TripFav): Promise<Result> {
-  // Keyless direct bus route matching between departure & arrival stops
-  if (
-    fav.from.provider &&
-    fav.to.provider &&
-    fav.from.provider === fav.to.provider
-  ) {
-    const provider = fav.from.provider
-    const [fromRoutes, toRoutes] = await Promise.all([
-      stationPassingRoutes(
-        provider,
-        fav.from.stationId || '',
-        fav.from.arsId || '',
-      ),
-      stationPassingRoutes(
-        provider,
-        fav.to.stationId || '',
-        fav.to.arsId || '',
-      ),
-    ])
-    const toMap = new Map(toRoutes.map((r) => [r.routeId, r]))
-    const direct = fromRoutes.filter((route) => {
-      const dest = toMap.get(route.routeId)
-      return (
-        dest &&
-        (!fav.routeId || route.routeId === fav.routeId) &&
-        (!fav.routeName || route.routeName === fav.routeName)
-      )
-    })
-    const results = await Promise.allSettled(
-      direct.map(async (route): Promise<Trip | undefined> => {
-        const dest = toMap.get(route.routeId)!
-        const { stops } = await routeStops(provider, route.routeId)
-        const matches = (point: Point, endpoint: TripEndpoint) =>
-          Boolean(
-            (endpoint.arsId && point.arsId === endpoint.arsId) ||
-            (endpoint.stationId && point.stationId === endpoint.stationId),
+  const endpoints = [fav.from, fav.to] as const
+  const passing = await Promise.allSettled(
+    endpoints.map((endpoint) =>
+      endpoint.provider && (endpoint.stationId || endpoint.arsId)
+        ? stationPassingRoutes(
+            endpoint.provider,
+            endpoint.stationId || '',
+            endpoint.arsId || '',
           )
+        : Promise.resolve([]),
+    ),
+  )
+
+  // A cross-city bus can appear under different station providers, and an
+  // arrivals response may omit a route with no imminent vehicle at that stop.
+  const candidates = new Map<
+    string,
+    { route: PassingRoute; orders: (number | undefined)[] }
+  >()
+  passing.forEach((result, index) => {
+    if (result.status !== 'fulfilled') return
+    for (const route of result.value) {
+      if (
+        fav.routeId
+          ? route.routeId !== fav.routeId
+          : fav.routeName && route.routeName !== fav.routeName
+      )
+        continue
+      const key = trackKey(route.provider, route.routeId)
+      const existing = candidates.get(key)
+      if (existing) {
+        existing.orders[index] = route.staOrder
+        if (index === 0) existing.route = route
+      } else {
+        const orders = [undefined, undefined] as (number | undefined)[]
+        orders[index] = route.staOrder
+        candidates.set(key, { route, orders })
+      }
+    }
+  })
+  if (!candidates.size && fav.from.provider && fav.routeId && fav.routeName) {
+    candidates.set(trackKey(fav.from.provider, fav.routeId), {
+      route: {
+        provider: fav.from.provider,
+        routeId: fav.routeId,
+        routeName: fav.routeName,
+      },
+      orders: [],
+    })
+  }
+
+  const results = await Promise.allSettled(
+    [...candidates].map(
+      async ([key, { route, orders }]): Promise<Trip | undefined> => {
+        const [provider, routeId] = key.split(':') as [Provider, string]
+        const { stops } = await routeStops(provider, routeId)
+        if (!stops.length) throw Error('경유 정류장 목록 없음')
+        const departures = matchingStops(stops, fav.from)
+        const arrivals = matchingStops(stops, fav.to)
         const from =
-          stops.find((s) => s.seq === route.staOrder && matches(s, fav.from)) ??
-          stops.find((s) => matches(s, fav.from))
-        const to =
-          from &&
-          (stops.find(
-            (s) =>
-              s.seq === dest.staOrder && s.seq > from.seq && matches(s, fav.to),
-          ) ??
-            stops.find((s) => s.seq > from.seq && matches(s, fav.to)))
-        if (!from || !to) return
+          departures.find((stop) => stop.seq === orders[0]) ?? departures[0]
+        if (!from) return
+        const after = arrivals.filter((stop) => stop.seq > from.seq)
+        const to = after.find((stop) => stop.seq === orders[1]) ?? after[0]
+        if (!to) return
         const segment = stops.filter(
-          (s) => !s.isPass && s.seq >= from.seq && s.seq <= to.seq,
+          (stop) => !stop.isPass && stop.seq >= from.seq && stop.seq <= to.seq,
         )
         if (segment.length < 2) return
         const minutes = Math.max(4, (segment.length - 1) * 2)
         return {
-          routeId: route.routeId,
+          routeId,
           minutes,
           transfers: 0,
           legs: [
             {
               label: route.routeName,
-              dir: route.direction,
+              dir: orders[0] != null ? route.direction : undefined,
               stops: segment,
               minutes,
             },
           ],
         }
-      }),
-    )
-    const trips = results.flatMap((r) =>
-      r.status === 'fulfilled' && r.value ? [r.value] : [],
-    )
-    if (trips.length)
-      return { trips: trips.sort((a, b) => a.minutes - b.minutes) }
-    if (results.some((r) => r.status === 'rejected'))
-      return { warning: '경로 정류장 정보를 불러오지 못했습니다' }
-  }
+      },
+    ),
+  )
+  const trips = results.flatMap((result) =>
+    result.status === 'fulfilled' && result.value ? [result.value] : [],
+  )
+  if (trips.length)
+    return { trips: trips.sort((a, b) => a.minutes - b.minutes) }
+  if ([...passing, ...results].some((result) => result.status === 'rejected'))
+    return { warning: '경로 정류장 정보를 불러오지 못했습니다' }
   return {
     trips: [],
     warning:

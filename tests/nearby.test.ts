@@ -14,7 +14,10 @@ test('nearby uses public Seoul and Gyeonggi map requests without API keys', asyn
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const url = new URL(String(input))
     const params = new URLSearchParams(String(init.body))
-    assert.equal(url.protocol, 'https:')
+    assert.equal(
+      url.protocol,
+      url.hostname === 'm.bus.go.kr' ? 'http:' : 'https:',
+    )
     assert.equal(params.get('radius'), '1000')
     if (url.hostname === 'm.bus.go.kr') {
       assert.ok(url.pathname.endsWith('/getStationByPos.bms'))
