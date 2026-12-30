@@ -1,7 +1,6 @@
-import { journey, JourneyError, nearbyStops, places } from './journeys.ts'
-import type { JourneyEnv } from './journeys.ts'
 import {
   live,
+  nearbyStops,
   routeStops,
   searchRoutes,
   searchStations,
@@ -26,7 +25,6 @@ function jsonResponse(status: number, data: unknown) {
 export async function handleApiRequest(
   url: URL,
   method = 'GET',
-  env: JourneyEnv = {},
   body?: () => Promise<string>,
 ): Promise<Response> {
   if (method === 'OPTIONS')
@@ -34,34 +32,30 @@ export async function handleApiRequest(
 
   const { pathname, searchParams: q } = url
   try {
-    if (
-      (pathname === '/api/journeys' || pathname === '/api/search/nearby') &&
-      method === 'POST'
-    ) {
+    if (pathname === '/api/search/nearby' && method === 'POST') {
       const payload = await body?.()
       if (!payload || payload.length > 4096)
-        return jsonResponse(400, { error: '출발지와 목적지 정보를 확인하세요' })
-      const request = JSON.parse(payload)
-      if (pathname === '/api/search/nearby')
-        return jsonResponse(200, await nearbyStops(request, env))
-      const { from, to } = request
+        return jsonResponse(400, { error: '현재 위치 좌표를 확인하세요' })
+      const { lat, lon } = JSON.parse(payload)
       if (
-        !from ||
-        typeof to?.name !== 'string' ||
-        !to.name.trim() ||
-        to.name.length > 160
+        typeof lat !== 'number' ||
+        typeof lon !== 'number' ||
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lon) ||
+        Math.abs(lat) > 90 ||
+        Math.abs(lon) > 180
       )
-        return jsonResponse(400, { error: '목적지를 다시 선택하세요' })
-      return jsonResponse(200, await journey(from, to, env))
+        return jsonResponse(400, { error: '현재 위치 좌표를 확인하세요' })
+      try {
+        return jsonResponse(200, await nearbyStops({ lat, lon }))
+      } catch {
+        return jsonResponse(502, {
+          error: '주변 정류장 정보를 불러오지 못했습니다',
+        })
+      }
     }
     if (method !== 'GET')
       return jsonResponse(405, { error: '지원하지 않는 요청 방식' })
-    if (pathname === '/api/search/places') {
-      const keyword = (q.get('q') || '').trim()
-      if (!keyword || keyword.length > 80)
-        return jsonResponse(400, { error: '장소명이나 주소를 확인하세요' })
-      return jsonResponse(200, await places(keyword, env))
-    }
     if (pathname === '/api/health') {
       return jsonResponse(200, { ok: true })
     }
@@ -133,9 +127,7 @@ export async function handleApiRequest(
       return jsonResponse(200, data[0])
     }
     return jsonResponse(404, { error: '존재하지 않는 경로' })
-  } catch (error) {
-    if (error instanceof JourneyError)
-      return jsonResponse(error.status, { error: error.message })
+  } catch {
     return jsonResponse(400, { error: '잘못된 요청' })
   }
 }

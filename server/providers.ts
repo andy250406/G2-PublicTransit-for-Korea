@@ -1,3 +1,4 @@
+import { distanceMeters } from '../src/transit.ts'
 import { trackingFavorites } from '../src/transit.ts'
 import { approaching, ordered, parseEntryId, short } from '../src/transit.ts'
 import type {
@@ -41,7 +42,12 @@ function cached<T>(
 async function fetchJson(url: string, init?: RequestInit): Promise<Row> {
   const r = await fetch(url, { ...init, signal: AbortSignal.timeout(7000) })
   if (!r.ok) throw Error('교통정보 응답 오류 (' + r.status + ')')
-  return r.json()
+  const bytes = await r.arrayBuffer()
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+  } catch {
+    return JSON.parse(new TextDecoder('euc-kr').decode(bytes))
+  }
 }
 
 let eucKrMap: Map<string, string> | undefined
@@ -97,11 +103,15 @@ function encodeEucKrForm(params: Record<string, string>) {
 }
 
 function seoulBus(path: string, params: Record<string, string>, eucKr = false) {
-  return fetchJson('http://m.bus.go.kr/mBus/bus/' + path, {
+  const origin =
+    path === 'getStationByPos.bms'
+      ? 'https://m.bus.go.kr'
+      : 'http://m.bus.go.kr'
+  return fetchJson(origin + '/mBus/bus/' + path, {
     method: 'POST',
     headers: {
       'User-Agent': 'Mozilla/5.0',
-      Referer: 'http://m.bus.go.kr/',
+      Referer: origin + '/mBus/nearbus.bms',
       'Content-Type': 'application/x-www-form-urlencoded',
     },
     body: eucKr ? encodeEucKrForm(params) : new URLSearchParams(params),
@@ -361,6 +371,88 @@ export async function searchStations(
       return true
     })
   })
+}
+
+const MERCATOR_RADIUS = 6378137
+
+export async function nearbyStops(origin: { lat: number; lon: number }) {
+  const radians = Math.PI / 180
+  const latitude = Math.max(-85, Math.min(85, origin.lat))
+  const results = await Promise.allSettled([
+    seoulBus('getStationByPos.bms', {
+      tmX: String(origin.lon),
+      tmY: String(origin.lat),
+      radius: '1000',
+    }).then((r): StationSearchResult[] => {
+      if (!Array.isArray(r.resultList) && r.resultList !== null)
+        throw Error('서울 주변 정류장 조회 실패')
+      return (r.resultList ?? []).flatMap((stop: Row) => {
+        const arsId = String(stop.arsId ?? '').trim()
+        if (!/^\d{1,5}$/.test(arsId) || !Number(arsId) || !stop.stationNm)
+          return []
+        return [
+          {
+            provider: 'seoul',
+            stationId: String(stop.stationId ?? arsId),
+            arsId: arsId.padStart(5, '0'),
+            name: String(stop.stationNm),
+            lat: Number(stop.gpsY),
+            lon: Number(stop.gpsX),
+          },
+        ]
+      })
+    }),
+    gbis({
+      cmd: 'searchAroundBusStationJson',
+      lon: String(MERCATOR_RADIUS * origin.lon * radians),
+      lat: String(
+        MERCATOR_RADIUS *
+          Math.log(Math.tan(Math.PI / 4 + (latitude * radians) / 2)),
+      ),
+      radius: '1000',
+    }).then((r): StationSearchResult[] => {
+      const list = r.result?.resultMap?.list
+      if (!Array.isArray(list)) throw Error('경기 주변 정류장 조회 실패')
+      return list.flatMap((stop: Row) => {
+        const stationId = String(stop.stationId ?? '')
+        if (!stationId || !stop.stationNm) return []
+        const x = Number(stop.lon)
+        const y = Number(stop.lat)
+        const projected = Math.abs(x) > 180 || Math.abs(y) > 90
+        return [
+          {
+            provider: 'gyeonggi',
+            stationId,
+            name: String(stop.stationNm),
+            arsId: String(
+              stop.staNoSi && stop.staNoSi !== '00000'
+                ? stop.staNoSi
+                : (stop.staNo ?? ''),
+            ),
+            lon: projected ? x / MERCATOR_RADIUS / radians : x,
+            lat: projected
+              ? (2 * Math.atan(Math.exp(y / MERCATOR_RADIUS)) - Math.PI / 2) /
+                radians
+              : y,
+          },
+        ]
+      })
+    }),
+  ])
+  if (results.every((result) => result.status === 'rejected'))
+    throw Error('주변 정류장 조회 실패')
+  const seen = new Set<string>()
+  return results
+    .flatMap((result) => (result.status === 'fulfilled' ? result.value : []))
+    .flatMap((stop) => {
+      const distanceM = distanceMeters(origin, stop)
+      const key = stop.provider + ':' + (stop.arsId || stop.stationId)
+      if (distanceM == null || distanceM > 1000 || seen.has(key)) return []
+      seen.add(key)
+      return [{ ...stop, distanceM }]
+    })
+    .sort((a, b) => a.distanceM - b.distanceM)
+    .slice(0, 24)
 }
 
 export async function stationPassingRoutes(
