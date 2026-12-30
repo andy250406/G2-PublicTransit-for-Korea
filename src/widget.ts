@@ -162,7 +162,7 @@ export function widget(
     const graphWidth = expanded ? 400 : 328
     const result: WidgetFace = {
       title: '대중교통 알리미',
-      time: time ? time + ' 기준' : '',
+      time: time ? (expanded ? time + ' 기준' : time) : '',
       context: '',
       primary: '',
       value: '',
@@ -206,7 +206,6 @@ export function widget(
     result.graphics = widgetGraphic(graphWidth)
 
     if (mode === 'arrive') {
-      result.context = '먼저 도착하는 차량'
       const rows = ordered(payload.rows || [])
       const label = (row: Arrival) =>
         [
@@ -221,17 +220,44 @@ export function widget(
           .filter(Boolean)
           .join(' · ')
       if (rows.length) {
-        result.primary = fit(label(rows[0]), left)
-        result.value = fit(arrivalClock(rows[0], now) || eta(rows[0]), right)
-        setRows(
-          rows
-            .slice(1, 4)
-            .map((row) => [label(row), arrivalClock(row, now) || eta(row)]),
-        )
-        result.footer =
-          !expanded && rows[0].seat != null
-            ? '예상 도착 시각 · 첫 차 잔여 ' + rows[0].seat + '석'
+        const firstRow = rows[0]
+        const firstClock = arrivalClock(firstRow, now) || eta(firstRow)
+        if (!expanded) {
+          // 기본 카드: 가장 빠른 버스 1대 집중
+          result.primary = fit(firstRow.line, left)
+          result.value = fit(firstClock, right)
+          result.rows = fit(
+            [
+              firstRow.away != null ? firstRow.away + '정거장 전' : '',
+              firstRow.seat != null ? '잔여 ' + firstRow.seat + '석' : firstRow.kind,
+            ]
+              .filter(Boolean)
+              .join(' · '),
+            width,
+          )
+          const exactClock =
+            firstRow.min != null
+              ? new Date(
+                  now.getTime() + Math.max(1, firstRow.min) * 60000,
+                ).toLocaleTimeString('en-GB', {
+                  timeZone: 'Asia/Seoul',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })
+              : ''
+          result.footer = exactClock
+            ? '예상 도착 시각  ' + exactClock
             : '예상 도착 시각'
+        } else {
+          // 확장 화면: 플러그인 HUD 스타일 (1순위 강조 + 후속 3대)
+          result.primary = fit(label(firstRow), left)
+          result.value = fit(firstClock, right)
+          setRows(
+            rows
+              .slice(1, 4)
+              .map((row) => [label(row), arrivalClock(row, now) || eta(row)]),
+          )
+        }
       } else {
         result.primary = fit(payload.warning || '도착 예정 차량 없음', left)
       }
@@ -263,38 +289,64 @@ export function widget(
           highway.push([from, to])
       }
       if (stops.length) {
-        result.context = fit(
-          highway.length ? '실시간 위치 · 고속도로 포함' : '실시간 차량 위치',
-          width,
-        )
-        result.primary = fit(
-          limits.length ? '★ ' + limits[0].name : stops[0].name,
-          left,
-        )
-        if (limits.length > 1)
-          result.value = fit('★ ' + short(limits.at(-1)!.name, 6), right)
-        result.graphics = widgetGraphic(graphWidth, {
-          stops,
-          anchors,
-          vehicles,
-          highway,
-        })
-        if (vehicles.length) {
-          setRows(
-            [...vehicles]
-              .sort((a, b) => b.seq - a.seq)
-              .slice(0, 3)
-              .map((car) => [
-                [car.no, stopName(allStops, car.seq, car.stopName)]
-                  .filter(Boolean)
-                  .join(' · '),
-                car.seat != null ? '잔여 ' + car.seat + '석' : car.kind,
-              ]),
+        const sortedCars = [...vehicles].sort((a, b) => b.seq - a.seq)
+        const carDetail = (car: (typeof sortedCars)[number]): [string, string] => {
+          const next = limits.find((fs) => fs.seq >= car.seq)
+          const away = next
+            ? stops.filter((p) => p.seq > car.seq && p.seq <= next.seq).length
+            : undefined
+          const leftText = [car.no, short(stopName(allStops, car.seq, car.stopName), 8)]
+            .filter(Boolean)
+            .join('  ')
+          const rightText = [
+            next ? short(next.name, 5) + (away ? ' ' + away + '전' : ' 도착') : '',
+            car.seat != null ? car.seat + '석' : car.kind,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+          return [leftText, rightText]
+        }
+
+        if (!expanded) {
+          // 기본 카드: 즐겨찾기 정류장 기준 차량 위치만 표시 (노선도 생략)
+          result.context = fit(
+            limits.length
+              ? '★ ' +
+                  limits
+                    .slice(0, 2)
+                    .map((s) => short(s.name, 7))
+                    .join(' | ') +
+                  ' 기준'
+              : '실시간 차량 위치',
+            width,
           )
-        } else result.rows = '표시 구간 차량 없음'
-        result.footer = highway.length
-          ? '이중선 고속도로 · 점 차량'
-          : '★ 기준 정류장 · 점 차량'
+          if (sortedCars.length) {
+            const [pLeft, pRight] = carDetail(sortedCars[0])
+            result.primary = fit(pLeft, left)
+            result.value = fit(pRight, right)
+            setRows(sortedCars.slice(1, 4).map(carDetail))
+          } else {
+            result.primary = '표시 구간 차량 없음'
+          }
+        } else {
+          // 확장 화면: 플러그인 HUD 스타일 넓은 노선도(★) + 하단 차량 목록
+          result.context = highway.length ? '경부고속도로' : ''
+          result.primary = fit(
+            limits.length ? short(limits[0].name, 10) : stops[0].name,
+            left,
+          )
+          if (limits.length > 1)
+            result.value = fit(short(limits.at(-1)!.name, 8), right)
+          result.graphics = widgetGraphic(graphWidth, {
+            stops,
+            anchors,
+            vehicles,
+            highway,
+          })
+          if (sortedCars.length) {
+            setRows(sortedCars.slice(0, 3).map(carDetail))
+          } else result.rows = '표시 구간 차량 없음'
+        }
       } else {
         result.primary = fit(payload.warning || '노선 정보 없음', left)
       }

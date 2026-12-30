@@ -35,6 +35,39 @@ type LineMap = {
   highway?: [number, number][]
 }
 
+function drawStar(
+  pixel: (x: number, y: number, value: number) => void,
+  cx: number,
+  cy: number,
+  outer = 7.5,
+  inner = 3.2,
+) {
+  const pts: [number, number][] = []
+  for (let i = 0; i < 10; i++) {
+    const ang = ((-90 + i * 36) * Math.PI) / 180
+    const r = i % 2 === 0 ? outer : inner
+    pts.push([cx + r * Math.cos(ang), cy + r * Math.sin(ang)])
+  }
+  const lim = Math.ceil(outer) + 1
+  for (let dy = -lim; dy <= lim; dy++) {
+    for (let dx = -lim; dx <= lim; dx++) {
+      const px = cx + dx
+      const py = cy + dy
+      let inside = false
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const [xi, yi] = pts[i]
+        const [xj, yj] = pts[j]
+        if (
+          yi > py !== yj > py &&
+          px < ((xj - xi) * (py - yi)) / (yj - yi) + xi
+        )
+          inside = !inside
+      }
+      if (inside) pixel(px, py, 255)
+    }
+  }
+}
+
 export function widgetGraphic(width: number, map?: LineMap): string[] {
   const pixels = new Uint8Array(width * height)
   const pixel = (x: number, y: number, value: number) => {
@@ -77,10 +110,15 @@ export function widgetGraphic(width: number, map?: LineMap): string[] {
       const x = xFor(stop.seq)
       const favorite = line.anchors?.includes(stop.seq)
       if (!favorite && x - previous < 10) continue
-      for (let d = favorite ? -5 : -2; d <= (favorite ? 5 : 2); d++) {
-        const h = favorite ? 5 - Math.abs(d) : 2
-        for (let y = -h; y <= h; y++)
-          pixel(x + d, center + y, favorite ? 255 : 155)
+      if (favorite) {
+        for (let dx = -8; dx <= 8; dx++)
+          for (let dy = -8; dy <= 8; dy++)
+            if (dx * dx + dy * dy <= 64) pixel(x + dx, center + dy, 0)
+        drawStar(pixel, x, center)
+      } else {
+        for (let d = -2; d <= 2; d++) {
+          for (let y = -2; y <= 2; y++) pixel(x + d, center + y, 155)
+        }
       }
       previous = x
     }

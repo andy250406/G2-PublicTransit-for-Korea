@@ -43,31 +43,41 @@ const arrive = 'arrive:gyeonggi:29409'
 const track = 'track:gyeonggi:228000175'
 const trip = 'trip:favorite'
 
-test('both widget sizes provide separated first and following arrivals with local clock ETAs', () => {
+test('both widget sizes provide differentiated card and expanded arrivals with local clock ETAs', () => {
   const render = widget(
     { ...config, widget: arrive },
     [
       {
         rows: [
           { line: '5005', no: '5566', kind: '', seq: 11, min: 8, away: 1 },
-          { line: '5005', no: '1111', kind: '', seq: 10, min: 4, away: 2 },
+          { line: '5005', no: '1111', kind: '2층', seq: 10, min: 4, away: 2 },
         ],
       },
     ],
     '조회 08:30:00',
     now,
   )
-  for (const face of [render.card, render.expanded]) {
-    assert.match(face.primary, /5005 · 2정거장 전/)
-    assert.equal(face.time, '08:30 기준')
-    assert.equal(face.value, '08:34')
-    assert.match(face.rows, /1정거장 전/)
-    assert.equal(face.times, '08:38')
-    assert.equal(face.graphics.length, 4)
-  }
+  // Card: single soonest bus focus, no "가장 먼저 도착", no next bus
+  assert.equal(render.card.context, '')
+  assert.equal(render.card.time, '08:30')
+  assert.equal(render.card.primary, '5005')
+  assert.equal(render.card.value, '08:34')
+  assert.match(render.card.rows, /2정거장 전/)
+  assert.equal(render.card.times, '')
+  assert.match(render.card.footer, /08:34/)
+  assert.equal(render.card.graphics.length, 4)
+
+  // Expanded: HUD-like hero + following arrivals, no footer clutter
+  assert.equal(render.expanded.time, '08:30 기준')
+  assert.match(render.expanded.primary, /5005 · 2정거장 전/)
+  assert.equal(render.expanded.value, '08:34')
+  assert.match(render.expanded.rows, /1정거장 전/)
+  assert.equal(render.expanded.times, '08:38')
+  assert.equal(render.expanded.footer, '')
+  assert.equal(render.expanded.graphics.length, 4)
 })
 
-test('the route graphic fits each image limit and merges the highway into the strip', () => {
+test('track card shows stop-based vehicle positions while expanded renders star route strip', () => {
   const render = widget(
     { ...config, widget: track },
     [
@@ -84,14 +94,21 @@ test('the route graphic fits each image limit and merges the highway into the st
     '조회 08:30',
     now,
   )
+  // Card: single leading star in context, vehicle list only, no footer
+  assert.equal(render.card.context, '★ 역북초 | 숭례문 기준')
+  assert.match(render.card.primary, /6236/)
+  assert.equal(render.card.footer, '')
+
+  // Expanded: no star prefix in labels, star markers in graphics, no footer legend
+  assert.equal(render.expanded.primary, '역북초')
+  assert.equal(render.expanded.value, '숭례문')
+  assert.match(render.expanded.rows, /6236/)
+  assert.equal(render.expanded.footer, '')
+
   for (const [variant, face] of [
     ['card', render.card],
     ['expanded', render.expanded],
   ]) {
-    assert.match(face.context, /고속도로/)
-    assert.match(face.primary, /역북초/)
-    assert.match(face.value, /숭례문/)
-    assert.match(face.rows, /6236/)
     assert.equal(face.graphics.length, 4)
     face.graphics.forEach((bmp, index) => {
       const bytes = Buffer.from(bmp, 'base64')
@@ -107,7 +124,7 @@ test('the route graphic fits each image limit and merges the highway into the st
       assert.ok(bytes.readInt32LE(18) <= 100)
     })
   }
-  assert.notEqual(render.card.graphics[1], render.card.graphics[0])
+  assert.notEqual(render.expanded.graphics[1], render.expanded.graphics[0])
   assert.ok(Buffer.byteLength(JSON.stringify(render)) < 256 * 1024)
 })
 
