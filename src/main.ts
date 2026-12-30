@@ -34,6 +34,8 @@ import type {
   TripFav,
 } from './transit.ts'
 import { widget } from './widget.ts'
+import type { WidgetResponse } from './widget.ts'
+import { drawWidgetPreview } from './widget-preview.ts'
 import { draw, heading } from './hud.ts'
 import type { Screen } from './hud.ts'
 import {
@@ -1692,10 +1694,12 @@ async function refreshWidgetPreview() {
   const request = ++widgetRequest
   if (!(el('widgetPanel') as HTMLDetailsElement).open) return
 
-  const renderCards = (cards: { summary: string; detail: string }) => {
+  const renderCards = (
+    cards: Pick<WidgetResponse, 'summary' | 'detail'> & Partial<WidgetResponse>,
+  ) => {
     if (request !== widgetRequest) return
-    el('card').textContent = cards.summary
-    el('expanded').textContent = cards.detail
+    drawWidgetPreview(el('card'), 'card', cards.card, cards.summary)
+    drawWidgetPreview(el('expanded'), 'expanded', cards.expanded, cards.detail)
   }
   if (!cfg.widget) {
     renderCards(widget(cfg, [], '대시보드'))
@@ -1703,7 +1707,7 @@ async function refreshWidgetPreview() {
   }
   try {
     renderCards(
-      await apiGet<{ summary: string; detail: string }>('/api/widget', {
+      await apiGet<WidgetResponse>('/api/widget', {
         selection: selectionPayload(cfg.widget),
       }),
     )

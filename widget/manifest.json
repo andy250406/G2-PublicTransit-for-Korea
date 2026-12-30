@@ -25,8 +25,30 @@
       }
     },
     "responseMap": {
-      "summary": "$.summary",
-      "detail": "$.detail"
+      "c_title": "$.card.title",
+      "c_time": "$.card.time",
+      "c_context": "$.card.context",
+      "c_primary": "$.card.primary",
+      "c_value": "$.card.value",
+      "c_rows": "$.card.rows",
+      "c_times": "$.card.times",
+      "c_footer": "$.card.footer",
+      "c_graphic1": "$.card.graphics[0]",
+      "c_graphic2": "$.card.graphics[1]",
+      "c_graphic3": "$.card.graphics[2]",
+      "c_graphic4": "$.card.graphics[3]",
+      "e_title": "$.expanded.title",
+      "e_time": "$.expanded.time",
+      "e_context": "$.expanded.context",
+      "e_primary": "$.expanded.primary",
+      "e_value": "$.expanded.value",
+      "e_rows": "$.expanded.rows",
+      "e_times": "$.expanded.times",
+      "e_footer": "$.expanded.footer",
+      "e_graphic1": "$.expanded.graphics[0]",
+      "e_graphic2": "$.expanded.graphics[1]",
+      "e_graphic3": "$.expanded.graphics[2]",
+      "e_graphic4": "$.expanded.graphics[3]"
     }
   },
   "defaultData": {
@@ -34,16 +56,90 @@
       "selection": "{}"
     },
     "response": {
-      "summary": "대중교통\n설정을 확인하세요",
-      "detail": "대중교통 알리미\n휴대폰에서 위젯 대상을 선택하세요"
+      "card": {
+        "title": "대중교통 알리미",
+        "context": "즐겨찾기 추가",
+        "primary": "위젯 대상을 선택하세요"
+      },
+      "expanded": {
+        "title": "대중교통 알리미",
+        "context": "즐겨찾기 추가",
+        "primary": "위젯 대상을 선택하세요"
+      }
     }
   },
   "bindings": {
-    "summary": {
-      "from": "data.summary"
+    "c_title": {
+      "from": "data.c_title"
     },
-    "detail": {
-      "from": "data.detail"
+    "c_time": {
+      "from": "data.c_time"
+    },
+    "c_context": {
+      "from": "data.c_context"
+    },
+    "c_primary": {
+      "from": "data.c_primary"
+    },
+    "c_value": {
+      "from": "data.c_value"
+    },
+    "c_rows": {
+      "from": "data.c_rows"
+    },
+    "c_times": {
+      "from": "data.c_times"
+    },
+    "c_footer": {
+      "from": "data.c_footer"
+    },
+    "c_graphic1": {
+      "from": "data.c_graphic1"
+    },
+    "c_graphic2": {
+      "from": "data.c_graphic2"
+    },
+    "c_graphic3": {
+      "from": "data.c_graphic3"
+    },
+    "c_graphic4": {
+      "from": "data.c_graphic4"
+    },
+    "e_title": {
+      "from": "data.e_title"
+    },
+    "e_time": {
+      "from": "data.e_time"
+    },
+    "e_context": {
+      "from": "data.e_context"
+    },
+    "e_primary": {
+      "from": "data.e_primary"
+    },
+    "e_value": {
+      "from": "data.e_value"
+    },
+    "e_rows": {
+      "from": "data.e_rows"
+    },
+    "e_times": {
+      "from": "data.e_times"
+    },
+    "e_footer": {
+      "from": "data.e_footer"
+    },
+    "e_graphic1": {
+      "from": "data.e_graphic1"
+    },
+    "e_graphic2": {
+      "from": "data.e_graphic2"
+    },
+    "e_graphic3": {
+      "from": "data.e_graphic3"
+    },
+    "e_graphic4": {
+      "from": "data.e_graphic4"
     }
   }
 }

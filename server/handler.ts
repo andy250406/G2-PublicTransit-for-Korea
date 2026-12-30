@@ -110,11 +110,7 @@ export async function handleApiRequest(
             : []
       if (!ids.length) {
         if (pathname === '/api/widget') {
-          return jsonResponse(200, {
-            summary: '대중교통\n즐겨찾기를 추가하세요',
-            detail:
-              '대중교통 알리미\n휴대폰에서 즐겨찾기와 위젯 대상을 선택하세요',
-          })
+          return jsonResponse(200, widget(cfg, [], ''))
         }
         return jsonResponse(200, { warning: '조회 대상 없음' })
       }

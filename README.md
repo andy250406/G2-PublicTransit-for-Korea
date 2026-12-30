@@ -53,6 +53,6 @@ npx wrangler deploy
 
 서버에 HTTPS 연결을 준비하고 VITE_TRANSIT_URL을 지정한 뒤 `npm run pack`을 실행하면 위젯 포함 `transit-kr.ehpk`를 만듭니다. Even 앱 2.5.0 이상에서 플러그인을 먼저 열어 설정을 저장합니다. 실제 서버 주소는 위젯 매니페스트와 앱 네트워크 권한 양쪽에 적용됩니다.
 
-기본 카드와 확장 화면은 60초 간격으로 한 대상 또는 바로보기 앞 네 항목의 텍스트를 표시합니다. 위젯 안에서 임의의 항목을 선택하거나 스크롤 이벤트를 직접 처리할 수 없어 플러그인에서 조작합니다. 설정의 카드와 확장 화면은 위젯 API 응답을 표시합니다. 위젯은 Even 앱의 Widget preview에서 확인해야 합니다.
+기본 카드와 확장 화면은 60초 간격으로 한 대상 또는 바로보기의 앞 네 항목을 표시합니다. 도착정보는 첫 차량과 후속 차량을 분리해 예상 도착 시각을 표시합니다. 실시간 위치는 가로 노선도에 차량과 즐겨찾기를 표시하며, 제공처가 미정차 고속도로 지점을 반환하는 구간에는 이중선을 그립니다. 길안내는 저장한 경로나 목적지를 요약합니다. 위젯 안에서 임의의 항목을 선택하거나 스크롤 이벤트를 직접 처리할 수 없어 플러그인에서 조작합니다. 설정의 카드와 확장 화면은 위젯 API 응답을 표시합니다. 위젯은 Even 앱의 Widget preview에서 확인해야 합니다.
 
 [Even Hub 개발 자료](https://github.com/even-realities/everything-evenhub) · [위젯 규격](https://github.com/even-realities/everything-evenhub/blob/main/plugins/everything-evenhub/skills/widgets/SKILL.md)

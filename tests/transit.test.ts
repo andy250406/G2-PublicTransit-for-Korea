@@ -193,7 +193,7 @@ test('dashboard widget fits nine rows and handles empty settings', () => {
     ],
     '조회 07:30',
   )
-  for (const text of Object.values(w)) {
+  for (const text of [w.summary, w.detail]) {
     assert.ok(text.startsWith('조회 07:30'))
     assert.ok(text.split('\n').length <= 9)
   }
