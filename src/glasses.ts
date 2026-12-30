@@ -14,7 +14,8 @@ export let bridge: EvenAppBridge | undefined
 let active = false,
   busy = false,
   pending: (() => void) | undefined
-let sent: string[] = []
+let sent: Uint8Array[] = []
+let frameVersion = 0
 export async function connect(
   input: (a: Action) => void,
   ready: (s: string) => void,
@@ -88,6 +89,7 @@ export async function connect(
       clearTimeout(tap)
       active = t === E.FOREGROUND_ENTER_EVENT
       sent = []
+      frameVersion++
       visible(active)
       return
     }
@@ -102,7 +104,7 @@ export async function connect(
     }
     if (t === E.CLICK_EVENT) {
       clearTimeout(tap)
-      tap = setTimeout(() => input('pick'), 350)
+      tap = setTimeout(() => input('pick'), 250)
     }
   })
   const saved = await b.getLocalStorage('preferences_v2')
@@ -129,11 +131,16 @@ export async function location(callback: (a: number, b: number) => void) {
     void b.stopAppLocationUpdates()
   }
 }
+let tileCanvas: HTMLCanvasElement | undefined
+
 export async function display(
   canvas: HTMLCanvasElement,
   warn: (msg: string) => void,
+  clockOnly = false,
 ) {
   if (!active || !bridge) return
+  if (busy && clockOnly) return
+  const version = ++frameVersion
   if (busy) {
     pending = () => {
       void display(canvas, warn).catch(() => warn('전송 오류'))
@@ -142,41 +149,44 @@ export async function display(
   }
   busy = true
   try {
-    const tile = document.createElement('canvas')
-    tile.width = 288
-    tile.height = 144
-    const ctx = tile.getContext('2d', { willReadFrequently: true })!
-    const frame: string[] = []
-    for (let i = 0; i < 4; i++) {
-      ctx.drawImage(
-        canvas,
-        (i % 2) * 288,
-        Math.floor(i / 2) * 144,
-        288,
-        144,
-        0,
-        0,
-        288,
-        144,
-      )
-      // Map green preview intensity to full grayscale before the SDK converts to 4 bits.
-      const gray = ctx.getImageData(0, 0, 288, 144)
-      for (let n = 0; n < gray.data.length; n += 4)
-        gray.data[n] = gray.data[n + 2] = gray.data[n + 1]
-      ctx.putImageData(gray, 0, 0)
-      frame.push(tile.toDataURL().split(',')[1])
+    if (!tileCanvas) {
+      tileCanvas = document.createElement('canvas')
+      tileCanvas.width = 288
+      tileCanvas.height = 144
     }
-    for (const [i, content] of frame.entries()) {
-      if (sent[i] === content || !active) continue
-      const ok =
-        (await bridge.updateImageRawData(
-          new ImageRawDataUpdate({
-            containerID: i + 2,
-            containerName: 'tile' + i,
-            imageData: Uint8Array.from(atob(content), (c) => c.charCodeAt(0)),
-          }),
-        )) === ImageRawDataUpdateResult.success
-      if (ok) sent[i] = content
+    const tile = tileCanvas
+    const ctx = tile.getContext('2d', { willReadFrequently: true })!
+    for (let i = 0; i < 4; i++) {
+      if (!active || version !== frameVersion) break
+      const x = (i % 2) * 288
+      const y = 144 * Math.floor(i / 2)
+      ctx.drawImage(canvas, x, y, 288, 144, 0, 0, 288, 144)
+      const pixels = ctx.getImageData(0, 0, 288, 144)
+      const intensity = new Uint8Array(288 * 144)
+      for (let n = 0; n < intensity.length; n++) {
+        // Compare the same 16 brightness levels that G2 displays.
+        const offset = n * 4
+        const value = Math.round(pixels.data[offset + 1] / 17) * 17
+        intensity[n] = value
+        pixels.data[offset] =
+          pixels.data[offset + 1] =
+          pixels.data[offset + 2] =
+            value
+      }
+      if (sent[i] && intensity.every((value, n) => value === sent[i][n]))
+        continue
+
+      ctx.putImageData(pixels, 0, 0)
+      const png = tile.toDataURL().split(',')[1]
+      const ok = await bridge.updateImageRawData(
+        new ImageRawDataUpdate({
+          containerID: i + 2,
+          containerName: 'tile' + i,
+          imageData: Uint8Array.from(atob(png), (c) => c.charCodeAt(0)),
+        }),
+      )
+      if (!active) break
+      if (ok === ImageRawDataUpdateResult.success) sent[i] = intensity
       else warn('G2 전송 실패')
     }
   } finally {

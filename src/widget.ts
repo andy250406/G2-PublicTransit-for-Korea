@@ -1,4 +1,4 @@
-import { trackingFavorites } from './transit.ts'
+import { trackingFavorites, trackingStopSequences } from './transit.ts'
 import {
   entries,
   eta,
@@ -33,7 +33,7 @@ export function summaries(id: string, r: Result, cfg: Settings) {
     const [, key] = parseEntryId(id)
     const fav = trackingFavorites(cfg).find((t) => t.id === key)
     const allStops = r.stops || []
-    const focusSeqs = fav?.focusStops.map((f) => f.seq) || []
+    const focusSeqs = trackingStopSequences(fav, allStops)
     const s = windowFor(allStops, focusSeqs)
     const target = s.filter((p) => focusSeqs.includes(p.seq)).at(-1)
     const visible = s.length

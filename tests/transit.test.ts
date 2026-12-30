@@ -8,6 +8,8 @@ import {
   locate,
   normalizeSettings,
   trackingFavorites,
+  trackingEntry,
+  trackingStopSequences,
   ordered,
   windowFor,
 } from '../src/transit.ts'
@@ -241,4 +243,51 @@ test('arrival favorites link matching routes without duplicating manual tracking
   cfg.hiddenTracks.push('seoul:10')
   assert.ok(!entries(cfg).includes('track:seoul:10'))
   assert.equal(cfg.arrives.length, 2)
+})
+
+test('the same 5005 route from Seoul and Gyeonggi retains both stops in one row', () => {
+  const cfg = normalizeSettings({
+    arrives: [
+      {
+        id: 'gg:29409',
+        provider: 'gyeonggi',
+        arsId: '29409',
+        stationId: '228000749',
+        stationName: '역북초',
+        routes: [{ routeId: '228000175', routeName: '5005', staOrder: 12 }],
+      },
+      {
+        id: 'seoul:02121',
+        provider: 'seoul',
+        arsId: '02121',
+        stationId: '101000026',
+        stationName: '서울역',
+        routes: [{ routeId: '228000175', routeName: '5005' }],
+      },
+    ],
+    tracks: [
+      {
+        id: 'seoul:228000175',
+        provider: 'seoul',
+        routeId: '228000175',
+        routeName: '5005',
+        focusStops: [],
+      },
+    ],
+  })
+  assert.deepEqual(
+    entries(cfg).filter((id) => id.startsWith('track:')),
+    ['track:gyeonggi:228000175'],
+  )
+  assert.equal(
+    trackingEntry('track:seoul:228000175'),
+    'track:gyeonggi:228000175',
+  )
+  assert.deepEqual(
+    trackingStopSequences(trackingFavorites(cfg)[0], [
+      { seq: 12, name: '역북초', arsId: '29409' },
+      { seq: 55, name: '서울역', stationId: '101000026' },
+    ]),
+    [12, 55],
+  )
 })

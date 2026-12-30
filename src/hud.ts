@@ -1,4 +1,4 @@
-import { trackingFavorites } from './transit.ts'
+import { trackingFavorites, trackingStopSequences } from './transit.ts'
 import {
   axis,
   defaultFonts,
@@ -237,7 +237,7 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
   } else if (mode === 'track' && r.cars) {
     const favTrack = trackingFavorites(cfg).find((t) => t.id === key)
     const allStops = r.stops || []
-    const focusSeqs = favTrack?.focusStops.map((p) => p.seq) || []
+    const focusSeqs = trackingStopSequences(favTrack, allStops)
     const stops = windowFor(allStops, focusSeqs)
     const favStops = stops.filter((p) => focusSeqs.includes(p.seq))
     const cars = stops.length

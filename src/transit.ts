@@ -67,7 +67,7 @@ export type TrackFav = {
   endName?: string
   direction?: string
   turnSeq?: number
-  focusStops: { seq: number; name: string }[]
+  focusStops: Pick<Point, 'seq' | 'name' | 'stationId' | 'arsId'>[]
 }
 
 export type TripEndpoint = {
@@ -207,36 +207,88 @@ export function parseEntryId(id: string): [Mode, string] {
   return [id.slice(0, idx) as Mode, id.slice(idx + 1)]
 }
 
+export function trackKey(provider: Provider, routeId: string) {
+  const id = String(routeId).trim()
+  // The same Gyeonggi express route is also listed at Seoul stops by TOPIS.
+  return (id === '228000175' ? 'gyeonggi' : provider) + ':' + id
+}
+
+export function trackingEntry(id: string) {
+  const [mode, key] = parseEntryId(id)
+  if (mode !== 'track') return id
+  const [provider, routeId] = key.split(':')
+  return routeId && (provider === 'seoul' || provider === 'gyeonggi')
+    ? entryId('track', trackKey(provider, routeId))
+    : id
+}
+
 export function trackingFavorites(cfg: Settings): TrackFav[] {
-  const tracks = new Map(
-    cfg.tracks.map((track) => [
-      track.id,
-      { ...track, focusStops: [...track.focusStops] },
-    ]),
+  const tracks = new Map<string, TrackFav>()
+  function merge(track: TrackFav) {
+    const id = trackKey(track.provider, track.routeId)
+    const existing = tracks.get(id)
+    const provider = id.startsWith('gyeonggi:') ? 'gyeonggi' : 'seoul'
+    const focusStops = [...(existing?.focusStops ?? [])]
+    for (const stop of track.focusStops) {
+      const match = focusStops.findIndex(
+        (s) =>
+          (stop.arsId && s.arsId === stop.arsId) ||
+          (stop.stationId && s.stationId === stop.stationId) ||
+          (stop.seq > 0 && s.seq === stop.seq && s.name === stop.name),
+      )
+      if (match < 0) focusStops.push(stop)
+      else focusStops[match] = { ...focusStops[match], ...stop }
+    }
+    tracks.set(id, {
+      ...track,
+      ...existing,
+      id,
+      provider,
+      routeId: String(track.routeId).trim(),
+      focusStops,
+    })
+  }
+  cfg.tracks.forEach(merge)
+  const hidden = new Set(
+    cfg.hiddenTracks.map((key) => trackingEntry('track:' + key).slice(6)),
   )
   for (const stop of cfg.arrives) {
     for (const route of stop.routes) {
-      const id = stop.provider + ':' + route.routeId
-      if (cfg.hiddenTracks.includes(id)) continue
-      const track = tracks.get(id) ?? {
+      const id = trackKey(stop.provider, route.routeId)
+      if (hidden.has(id)) continue
+      merge({
         id,
         provider: stop.provider,
         routeId: route.routeId,
         routeName: route.routeName,
-        focusStops: [],
-      }
-      const seq = route.staOrder
-      if (
-        seq != null &&
-        seq > 0 &&
-        !track.focusStops.some((s) => s.seq === seq)
-      ) {
-        track.focusStops.push({ seq, name: stop.stationName })
-      }
-      tracks.set(id, track)
+        focusStops: [
+          {
+            seq: route.staOrder ?? 0,
+            name: stop.stationName,
+            arsId: stop.arsId,
+            stationId: stop.stationId,
+          },
+        ],
+      })
     }
   }
   return [...tracks.values()]
+}
+
+export function trackingStopSequences(
+  track: TrackFav | undefined,
+  stops: Point[],
+) {
+  return (track?.focusStops ?? []).flatMap((anchor) => {
+    const options = stops.filter(
+      (stop) =>
+        (anchor.arsId && stop.arsId === anchor.arsId) ||
+        (anchor.stationId && stop.stationId === anchor.stationId),
+    )
+    const match = options.find((stop) => stop.seq === anchor.seq) ?? options[0]
+    const seq = match?.seq ?? anchor.seq
+    return seq > 0 ? [seq] : []
+  })
 }
 
 export function entries(cfg: Settings): string[] {

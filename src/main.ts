@@ -1,4 +1,9 @@
-import { trackingFavorites } from './transit.ts'
+import {
+  trackKey,
+  trackingEntry,
+  trackingFavorites,
+  trackingStopSequences,
+} from './transit.ts'
 import './style.css'
 import {
   defaultFonts,
@@ -189,7 +194,10 @@ function restore(v: string) {
 
 function clean() {
   const all = entries(cfg)
-  cfg.custom = cfg.custom.filter((e) => all.includes(e))
+  cfg.custom = [...new Set(cfg.custom.map(trackingEntry))].filter((e) =>
+    all.includes(e),
+  )
+  cfg.widget = trackingEntry(cfg.widget)
   if (
     !all.includes(cfg.widget) &&
     !(cfg.widget === 'custom' && cfg.custom.length)
@@ -320,7 +328,7 @@ function pageCount() {
     const fav = trackingFavorites(cfg).find((t) => t.id === key)
     const stops = windowFor(
       data.stops || [],
-      fav?.focusStops.map((f) => f.seq) || [],
+      trackingStopSequences(fav, data.stops || []),
     )
     const visible = stops.length
       ? data.cars.filter(
@@ -332,7 +340,7 @@ function pageCount() {
   return 1
 }
 
-function render() {
+function render(clockOnly = false) {
   const menu =
     view === 'root'
       ? modesList.map((m) => modes[m])
@@ -394,7 +402,9 @@ function render() {
   })
   el('notice').textContent =
     (id ? title(id, cfg) + '  ·  ' : '') + (msg || hint)
-  void display(canvas, statusText).catch(() => statusText('전송 오류'))
+  void display(canvas, statusText, clockOnly).catch(() =>
+    statusText('전송 오류'),
+  )
 }
 
 function startLeg(index: number) {
@@ -501,8 +511,8 @@ function act(key: Action) {
   } else {
     page = wrap(page, pageCount())
   }
-  renderFavorites()
   render()
+  renderFavorites()
 }
 
 function commitChange(selectId?: string) {
@@ -676,7 +686,9 @@ function renderFavorites() {
           } else if (entryMode === 'arrive') {
             cfg.arrives = cfg.arrives.filter((a) => a.id !== key)
           } else if (entryMode === 'track') {
-            cfg.tracks = cfg.tracks.filter((t) => t.id !== key)
+            cfg.tracks = cfg.tracks.filter(
+              (t) => trackKey(t.provider, t.routeId) !== key,
+            )
             if (!cfg.hiddenTracks.includes(key)) cfg.hiddenTracks.push(key)
           } else if (entryMode === 'trip') {
             cfg.trips = cfg.trips.filter((t) => t.id !== key)
@@ -734,8 +746,10 @@ function toggleArriveRoute(station: StationSearchResult, route: PassingRoute) {
     })
   }
   if (!exists) {
-    const trackId = station.provider + ':' + route.routeId
-    cfg.hiddenTracks = cfg.hiddenTracks.filter((id) => id !== trackId)
+    const trackId = trackKey(station.provider, route.routeId)
+    cfg.hiddenTracks = cfg.hiddenTracks.filter(
+      (id) => trackingEntry('track:' + id) !== 'track:' + trackId,
+    )
   }
   commitChange(entryId('arrive', favId))
 }
@@ -944,8 +958,17 @@ function renderTrackAdder(box: HTMLElement) {
 
   const resWrap = document.createElement('div')
   resWrap.className = 'search-results'
-  trackRoutes.forEach((rt) => {
-    const key = rt.provider + ':' + rt.routeId
+  const uniqueRoutes = new Map<string, RouteSearchResult>()
+  for (const route of trackRoutes) {
+    const key = trackKey(route.provider, route.routeId)
+    if (!uniqueRoutes.has(key) || key.startsWith(route.provider + ':'))
+      uniqueRoutes.set(key, route)
+  }
+  uniqueRoutes.forEach((rt, key) => {
+    const [provider, routeId] = key.split(':') as [
+      RouteSearchResult['provider'],
+      string,
+    ]
     const row = document.createElement('div')
     row.className = 'search-row'
 
@@ -962,22 +985,28 @@ function renderTrackAdder(box: HTMLElement) {
       expandedRouteStops = []
       selectedFocusSeqs.clear()
       const existing = trackingFavorites(cfg).find((t) => t.id === key)
-      existing?.focusStops.forEach((s) => selectedFocusSeqs.add(s.seq))
       loadingStops = true
       renderAdder()
       try {
         const res = await apiGet<{ stops: Point[]; turnSeq?: number }>(
           '/api/route/stops',
-          { provider: rt.provider, routeId: rt.routeId },
+          { provider, routeId },
         )
+        if (expandedRouteKey !== key) return
         expandedRouteStops = res.stops.filter((s) => !s.isPass)
         expandedRouteTurn = res.turnSeq
+        selectedFocusSeqs = new Set(
+          trackingStopSequences(existing, expandedRouteStops),
+        )
       } catch {
+        if (expandedRouteKey !== key) return
         expandedRouteStops = []
         message('정류장 목록 조회 실패')
       } finally {
-        loadingStops = false
-        renderAdder()
+        if (expandedRouteKey === key) {
+          loadingStops = false
+          renderAdder()
+        }
       }
     }
 
@@ -1031,25 +1060,34 @@ function renderTrackAdder(box: HTMLElement) {
         sub.append(checks)
 
         const saveBtn = btn(
-          cfg.tracks.some((t) => t.id === key)
+          trackingFavorites(cfg).some((t) => t.id === key)
             ? '실시간 위치 업데이트'
             : '+ 실시간 위치에 추가',
           () => {
             const focusStops = expandedRouteStops
               .filter((s) => selectedFocusSeqs.has(s.seq))
-              .map((s) => ({ seq: s.seq, name: s.name }))
+              .map(({ seq, name, arsId, stationId }) => ({
+                seq,
+                name,
+                arsId,
+                stationId,
+              }))
             const fav: TrackFav = {
               id: key,
-              provider: rt.provider,
-              routeId: rt.routeId,
+              provider,
+              routeId,
               routeName: rt.routeName,
               startName: rt.startName,
               endName: rt.endName,
               turnSeq: expandedRouteTurn,
               focusStops,
             }
-            cfg.hiddenTracks = cfg.hiddenTracks.filter((id) => id !== key)
-            const idx = cfg.tracks.findIndex((t) => t.id === key)
+            cfg.hiddenTracks = cfg.hiddenTracks.filter(
+              (id) => trackingEntry('track:' + id) !== 'track:' + key,
+            )
+            const idx = cfg.tracks.findIndex(
+              (t) => trackKey(t.provider, t.routeId) === key,
+            )
             if (idx >= 0) cfg.tracks[idx] = fav
             else cfg.tracks.push(fav)
             commitChange(entryId('track', key))
@@ -1407,18 +1445,39 @@ function renderWidgetPanel() {
 const fontSpecs: {
   key: keyof FontSizes
   label: string
-  min: number
-  max: number
+  pixels: [number, number, number, number]
 }[] = [
-  { key: 'header', label: '공통 · 상단 헤더', min: 14, max: 26 },
-  { key: 'menuItem', label: '공통 · 안경 메뉴 목록', min: 16, max: 28 },
-  { key: 'arriveMain', label: '도착정보 · 상단 메인', min: 20, max: 34 },
-  { key: 'arriveSub', label: '도착정보 · 하단 목록', min: 15, max: 26 },
-  { key: 'trackLabel', label: '실시간 위치 · 노선/정류장명', min: 13, max: 24 },
-  { key: 'trackList', label: '실시간 위치 · 하단 차량 목록', min: 14, max: 26 },
-  { key: 'tripMain', label: '길안내 · 경로/목적지', min: 17, max: 30 },
-  { key: 'tripSub', label: '길안내 · 구간/세부 정보', min: 13, max: 24 },
+  {
+    key: 'header',
+    label: '공통 · 상단 헤더',
+    pixels: [14, 17, defaultFonts.header, 26],
+  },
+  { key: 'menuItem', label: '공통 · 안경 메뉴 목록', pixels: [16, 19, 22, 28] },
+  {
+    key: 'arriveMain',
+    label: '도착정보 · 상단 메인',
+    pixels: [20, 23, 27, 34],
+  },
+  { key: 'arriveSub', label: '도착정보 · 하단 목록', pixels: [15, 17, 20, 26] },
+  {
+    key: 'trackLabel',
+    label: '실시간 위치 · 노선/정류장명',
+    pixels: [13, 15, 17, 24],
+  },
+  {
+    key: 'trackList',
+    label: '실시간 위치 · 하단 차량 목록',
+    pixels: [14, 16, 19, 26],
+  },
+  { key: 'tripMain', label: '길안내 · 경로/목적지', pixels: [17, 19, 22, 30] },
+  {
+    key: 'tripSub',
+    label: '길안내 · 구간/세부 정보',
+    pixels: [13, 15, 17, 24],
+  },
 ]
+
+const sizeLabels = ['아주 작게', '작게', '보통', '크게']
 
 function renderSettingsPanel() {
   const wrap = el('fontControls')
@@ -1426,27 +1485,28 @@ function renderSettingsPanel() {
     ...fontSpecs.map((spec) => {
       const box = document.createElement('div')
       box.className = 'font-control'
-      const head = document.createElement('div')
-      head.className = 'font-control-head'
-      const titleSpan = document.createElement('span')
-      titleSpan.textContent = spec.label
-      const valSpan = document.createElement('span')
-      valSpan.textContent = cfg.fonts[spec.key] + 'px'
-      head.append(titleSpan, valSpan)
-
-      const range = document.createElement('input')
-      range.type = 'range'
-      range.min = String(spec.min)
-      range.max = String(spec.max)
-      range.value = String(cfg.fonts[spec.key])
-      range.oninput = () => {
-        cfg.fonts[spec.key] = Number(range.value)
-        valSpan.textContent = range.value + 'px'
+      const label = document.createElement('label')
+      const select = document.createElement('select')
+      select.id = 'font-' + spec.key
+      label.htmlFor = select.id
+      label.textContent = spec.label
+      select.append(
+        ...spec.pixels.map((px, i) => new Option(sizeLabels[i], String(px))),
+      )
+      const current = cfg.fonts[spec.key]
+      const closest = spec.pixels.reduce(
+        (best, px) =>
+          Math.abs(px - current) < Math.abs(best - current) ? px : best,
+        spec.pixels[2],
+      )
+      cfg.fonts[spec.key] = closest
+      select.value = String(closest)
+      select.onchange = () => {
+        cfg.fonts[spec.key] = Number(select.value)
         render()
+        save()
       }
-      range.onchange = () => save()
-
-      box.append(head, range)
+      box.append(label, select)
       return box
     }),
   )
@@ -1515,7 +1575,7 @@ void connect(
 ).catch(() => statusText('G2 미리보기'))
 
 setInterval(() => {
-  if (active) render()
+  if (active) render(true)
 }, 1000)
 
 setInterval(() => {
