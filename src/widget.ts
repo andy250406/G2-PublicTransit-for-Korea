@@ -1,3 +1,4 @@
+import { trackingFavorites } from './transit.ts'
 import {
   entries,
   eta,
@@ -30,7 +31,7 @@ export function summaries(id: string, r: Result, cfg: Settings) {
   }
   if (r.cars) {
     const [, key] = parseEntryId(id)
-    const fav = cfg.tracks.find((t) => t.id === key)
+    const fav = trackingFavorites(cfg).find((t) => t.id === key)
     const allStops = r.stops || []
     const focusSeqs = fav?.focusStops.map((f) => f.seq) || []
     const s = windowFor(allStops, focusSeqs)
@@ -68,7 +69,8 @@ export function widget(cfg: Settings, data: Result[], stamp: string) {
   if (!ids.length) {
     return {
       summary: stamp + '\n대중교통\n즐겨찾기를 추가하세요',
-      detail: stamp + '\n대중교통 알리미\n휴대폰에서 대시보드 위젯 대상을 선택하세요',
+      detail:
+        stamp + '\n대중교통 알리미\n휴대폰에서 대시보드 위젯 대상을 선택하세요',
     }
   }
 

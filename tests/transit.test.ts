@@ -7,6 +7,7 @@ import {
   entries,
   locate,
   normalizeSettings,
+  trackingFavorites,
   ordered,
   windowFor,
 } from '../src/transit.ts'
@@ -177,7 +178,14 @@ test('dashboard widget fits nine rows and handles empty settings', () => {
     [
       {
         rows: [
-          { line: '동작01', no: '8823', kind: '저상', seq: 20, min: 2, away: 1 },
+          {
+            line: '동작01',
+            no: '8823',
+            kind: '저상',
+            seq: 20,
+            min: 2,
+            away: 1,
+          },
         ],
       },
     ],
@@ -187,4 +195,50 @@ test('dashboard widget fits nine rows and handles empty settings', () => {
     assert.ok(text.startsWith('조회 07:30'))
     assert.ok(text.split('\n').length <= 9)
   }
+})
+
+test('arrival favorites link matching routes without duplicating manual tracking entries', () => {
+  const cfg = normalizeSettings({
+    arrives: [
+      {
+        id: 'seoul:10000',
+        provider: 'seoul',
+        arsId: '10000',
+        stationId: '1',
+        stationName: '첫 정류장',
+        routes: [{ routeId: '10', routeName: '10번', staOrder: 5 }],
+      },
+      {
+        id: 'seoul:10001',
+        provider: 'seoul',
+        arsId: '10001',
+        stationId: '2',
+        stationName: '두 번째 정류장',
+        routes: [{ routeId: '10', routeName: '10번', staOrder: 8 }],
+      },
+    ],
+    tracks: [
+      {
+        id: 'seoul:10',
+        provider: 'seoul',
+        routeId: '10',
+        routeName: '10번',
+        focusStops: [{ seq: 3, name: '직접 추가' }],
+      },
+    ],
+  })
+  assert.equal(entries(cfg).filter((id) => id === 'track:seoul:10').length, 1)
+  assert.deepEqual(
+    trackingFavorites(cfg)[0].focusStops.map((s) => s.seq),
+    [3, 5, 8],
+  )
+  assert.deepEqual(
+    cfg.tracks[0].focusStops.map((s) => s.seq),
+    [3],
+  )
+  cfg.tracks = []
+  assert.ok(entries(cfg).includes('track:seoul:10'))
+  cfg.hiddenTracks.push('seoul:10')
+  assert.ok(!entries(cfg).includes('track:seoul:10'))
+  assert.equal(cfg.arrives.length, 2)
 })

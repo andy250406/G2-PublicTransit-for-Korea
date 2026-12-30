@@ -83,6 +83,8 @@ export type TripFav = {
   id: string
   from: TripEndpoint
   to: TripEndpoint
+  routeId?: string
+  routeName?: string
 }
 
 export type Vehicle = {
@@ -115,6 +117,8 @@ export type Leg = {
 }
 
 export type Trip = {
+  routeId?: string
+
   minutes: number
   legs: Leg[]
   transfers: number
@@ -142,6 +146,7 @@ export type FontSizes = {
 export type Settings = {
   arrives: ArriveFav[]
   tracks: TrackFav[]
+  hiddenTracks: string[]
   trips: TripFav[]
   custom: string[]
   widget: string
@@ -174,6 +179,7 @@ export const defaultFonts: FontSizes = {
 export const defaults: Settings = {
   arrives: [],
   tracks: [],
+  hiddenTracks: [],
   trips: [],
   custom: [],
   widget: '',
@@ -184,7 +190,11 @@ export const defaults: Settings = {
 }
 
 export function short(name: string, max = 12) {
-  return name.replace(/\(.*?\)/g, '').split('.')[0].trim().slice(0, max)
+  return name
+    .replace(/\(.*?\)/g, '')
+    .split('.')[0]
+    .trim()
+    .slice(0, max)
 }
 
 export function entryId(mode: Exclude<Mode, 'custom'>, itemId: string) {
@@ -197,10 +207,42 @@ export function parseEntryId(id: string): [Mode, string] {
   return [id.slice(0, idx) as Mode, id.slice(idx + 1)]
 }
 
+export function trackingFavorites(cfg: Settings): TrackFav[] {
+  const tracks = new Map(
+    cfg.tracks.map((track) => [
+      track.id,
+      { ...track, focusStops: [...track.focusStops] },
+    ]),
+  )
+  for (const stop of cfg.arrives) {
+    for (const route of stop.routes) {
+      const id = stop.provider + ':' + route.routeId
+      if (cfg.hiddenTracks.includes(id)) continue
+      const track = tracks.get(id) ?? {
+        id,
+        provider: stop.provider,
+        routeId: route.routeId,
+        routeName: route.routeName,
+        focusStops: [],
+      }
+      const seq = route.staOrder
+      if (
+        seq != null &&
+        seq > 0 &&
+        !track.focusStops.some((s) => s.seq === seq)
+      ) {
+        track.focusStops.push({ seq, name: stop.stationName })
+      }
+      tracks.set(id, track)
+    }
+  }
+  return [...tracks.values()]
+}
+
 export function entries(cfg: Settings): string[] {
   return [
     ...cfg.arrives.map((a) => entryId('arrive', a.id)),
-    ...cfg.tracks.map((t) => entryId('track', t.id)),
+    ...trackingFavorites(cfg).map((t) => entryId('track', t.id)),
     ...cfg.trips.map((t) => entryId('trip', t.id)),
   ]
 }
@@ -213,14 +255,19 @@ export function title(id: string, cfg: Settings): string {
     return short(a.stationName, 14) + (a.arsId ? ' (' + a.arsId + ')' : '')
   }
   if (mode === 'track') {
-    const t = cfg.tracks.find((x) => x.id === key)
+    const t = trackingFavorites(cfg).find((x) => x.id === key)
     if (!t) return key
     return t.routeName + (t.endName ? ' · ' + short(t.endName, 10) : '')
   }
   if (mode === 'trip') {
     const t = cfg.trips.find((x) => x.id === key)
     if (!t) return key
-    return short(t.from.name, 10) + ' → ' + short(t.to.name, 10)
+    return (
+      short(t.from.name, 10) +
+      ' → ' +
+      short(t.to.name, 10) +
+      (t.routeName ? ' · ' + t.routeName : '')
+    )
   }
   return '바로보기'
 }
@@ -254,7 +301,11 @@ export function axis(stops: Point[]) {
   return { x }
 }
 
-export function stopName(stops: Point[], seq: number, fallback?: string): string {
+export function stopName(
+  stops: Point[],
+  seq: number,
+  fallback?: string,
+): string {
   return stops.find((s) => s.seq === seq)?.name || fallback || '이동 중'
 }
 
@@ -285,8 +336,9 @@ export function approaching(
     .map((c) => ({
       ...c,
       line: routeName,
-      away: stops.filter((s) => !s.isPass && s.seq > c.seq && s.seq <= targetSeq)
-        .length,
+      away: stops.filter(
+        (s) => !s.isPass && s.seq > c.seq && s.seq <= targetSeq,
+      ).length,
     }))
 }
 
@@ -334,12 +386,16 @@ export function normalizeSettings(raw: unknown): Settings {
   return {
     arrives: Array.isArray(r.arrives) ? r.arrives : [],
     tracks: Array.isArray(r.tracks) ? r.tracks : [],
+    hiddenTracks: Array.isArray(r.hiddenTracks) ? r.hiddenTracks : [],
     trips: Array.isArray(r.trips) ? r.trips : [],
     custom: Array.isArray(r.custom) ? r.custom : [],
     widget: typeof r.widget === 'string' ? r.widget : '',
     start: Boolean(r.start),
     alert: Boolean(r.alert),
     live: r.live !== undefined ? Boolean(r.live) : true,
-    fonts: { ...defaultFonts, ...(r.fonts && typeof r.fonts === 'object' ? r.fonts : {}) },
+    fonts: {
+      ...defaultFonts,
+      ...(r.fonts && typeof r.fonts === 'object' ? r.fonts : {}),
+    },
   }
 }

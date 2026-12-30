@@ -1,3 +1,4 @@
+import { trackingFavorites } from '../src/transit.ts'
 import {
   approaching,
   leg,
@@ -135,7 +136,8 @@ function gbis(params: Record<string, string>) {
   })
 }
 
-const num = (v: unknown) => (/^\d+$/.test(String(v).trim()) ? Number(v) : undefined)
+const num = (v: unknown) =>
+  /^\d+$/.test(String(v).trim()) ? Number(v) : undefined
 
 function busKind(v: Row) {
   if (+v.lowPlate === 2 || +v.vehType === 4 || +v.plateType === 4) return '2층'
@@ -144,7 +146,10 @@ function busKind(v: Row) {
   return ''
 }
 
-function parseSeoulArrMsg(msg: string, traTimeSec?: string): {
+function parseSeoulArrMsg(
+  msg: string,
+  traTimeSec?: string,
+): {
   min?: number
   away?: number
   statusText?: string
@@ -157,7 +162,8 @@ function parseSeoulArrMsg(msg: string, traTimeSec?: string): {
   const minMatch = s.match(/(\d+)분/)
   let min = minMatch ? Number(minMatch[1]) : undefined
   const sec = num(traTimeSec)
-  if (min == null && sec != null && sec > 0) min = Math.max(1, Math.ceil(sec / 60))
+  if (min == null && sec != null && sec > 0)
+    min = Math.max(1, Math.ceil(sec / 60))
   return {
     min,
     away,
@@ -165,7 +171,10 @@ function parseSeoulArrMsg(msg: string, traTimeSec?: string): {
   }
 }
 
-export function parseGBISArrivals(data: Row, filterRouteIds?: Set<string>): Arrival[] {
+export function parseGBISArrivals(
+  data: Row,
+  filterRouteIds?: Set<string>,
+): Arrival[] {
   const list: Row[] = data.result?.busArrivalInfo || []
   const out: Arrival[] = []
   for (const r of list) {
@@ -210,7 +219,10 @@ export function parseGBISArrivals(data: Row, filterRouteIds?: Set<string>): Arri
   return out
 }
 
-export function parseSeoulArrivals(data: Row, filterRouteIds?: Set<string>): Arrival[] {
+export function parseSeoulArrivals(
+  data: Row,
+  filterRouteIds?: Set<string>,
+): Arrival[] {
   const list: Row[] = data.resultList || []
   const out: Arrival[] = []
   for (const r of list) {
@@ -238,7 +250,8 @@ export function parseSeoulArrivals(data: Row, filterRouteIds?: Set<string>): Arr
         continue
       }
       const parsed = parseSeoulArrMsg(msg, r['traTime' + i])
-      if (parsed.min == null && parsed.away == null && !parsed.statusText) continue
+      if (parsed.min == null && parsed.away == null && !parsed.statusText)
+        continue
       added = true
       out.push({
         line: lineName,
@@ -267,7 +280,9 @@ export function parseSeoulArrivals(data: Row, filterRouteIds?: Set<string>): Arr
   return out
 }
 
-export async function searchStations(query: string): Promise<StationSearchResult[]> {
+export async function searchStations(
+  query: string,
+): Promise<StationSearchResult[]> {
   const q = query.trim()
   if (!q) return []
   return cached('searchStn:' + q, 30000, async () => {
@@ -356,49 +371,57 @@ export async function stationPassingRoutes(
   stationId: string,
   arsId: string,
 ): Promise<PassingRoute[]> {
-  return cached('stnRoutes:' + provider + ':' + (arsId || stationId), 15000, async () => {
-    if (provider === 'seoul') {
-      const d = await seoulBus('getStationByUid.bms', { arsId: arsId || stationId })
-      const list: Row[] = d.resultList || []
+  return cached(
+    'stnRoutes:' + provider + ':' + (arsId || stationId),
+    15000,
+    async () => {
+      if (provider === 'seoul') {
+        const d = await seoulBus('getStationByUid.bms', {
+          arsId: arsId || stationId,
+        })
+        const list: Row[] = d.resultList || []
+        const seen = new Set<string>()
+        return list
+          .filter((r) => {
+            const rid = String(r.busRouteId || '')
+            if (!rid || seen.has(rid)) return false
+            seen.add(rid)
+            return true
+          })
+          .map((r) => ({
+            provider: 'seoul' as const,
+            routeId: String(r.busRouteId),
+            routeName: String(r.rtNm || ''),
+            direction: String(r.adirection || ''),
+            staOrder: num(r.staOrd),
+            arrmsg: String(r.arrmsg1 || ''),
+          }))
+      }
+      const d = await gbis({ cmd: 'searchBusStationJson', stationId })
+      const list: Row[] = d.result?.busArrivalInfo || []
       const seen = new Set<string>()
       return list
         .filter((r) => {
-          const rid = String(r.busRouteId || '')
+          const rid = String(r.routeId || '')
           if (!rid || seen.has(rid)) return false
           seen.add(rid)
           return true
         })
         .map((r) => ({
-          provider: 'seoul' as const,
-          routeId: String(r.busRouteId),
-          routeName: String(r.rtNm || ''),
-          direction: String(r.adirection || ''),
-          staOrder: num(r.staOrd),
-          arrmsg: String(r.arrmsg1 || ''),
+          provider: 'gyeonggi' as const,
+          routeId: String(r.routeId),
+          routeName: String(r.routeName || ''),
+          direction: String(r.routeDestName || ''),
+          staOrder: num(r.staOrder),
+          arrmsg: num(r.predictTime1) != null ? r.predictTime1 + '분 후' : '',
         }))
-    }
-    const d = await gbis({ cmd: 'searchBusStationJson', stationId })
-    const list: Row[] = d.result?.busArrivalInfo || []
-    const seen = new Set<string>()
-    return list
-      .filter((r) => {
-        const rid = String(r.routeId || '')
-        if (!rid || seen.has(rid)) return false
-        seen.add(rid)
-        return true
-      })
-      .map((r) => ({
-        provider: 'gyeonggi' as const,
-        routeId: String(r.routeId),
-        routeName: String(r.routeName || ''),
-        direction: String(r.routeDestName || ''),
-        staOrder: num(r.staOrder),
-        arrmsg: num(r.predictTime1) != null ? r.predictTime1 + '분 후' : '',
-      }))
-  })
+    },
+  )
 }
 
-export async function searchRoutes(query: string): Promise<RouteSearchResult[]> {
+export async function searchRoutes(
+  query: string,
+): Promise<RouteSearchResult[]> {
   const q = query.trim()
   if (!q) return []
   return cached('searchRoute:' + q, 30000, async () => {
@@ -518,11 +541,14 @@ async function trackLive(fav: TrackFav): Promise<Result> {
     const list: Row[] = d.result?.realTime?.list || []
     const seqByStn = new Map<string, number>()
     for (const s of stops) {
-      if (s.stationId && !seqByStn.has(s.stationId)) seqByStn.set(s.stationId, s.seq)
+      if (s.stationId && !seqByStn.has(s.stationId))
+        seqByStn.set(s.stationId, s.seq)
     }
     return list
       .map((r: Row): Vehicle | null => {
-        const pos = Array.isArray(r.busPosition) ? r.busPosition[0] : r.busPosition
+        const pos = Array.isArray(r.busPosition)
+          ? r.busPosition[0]
+          : r.busPosition
         const seq =
           num(pos) ??
           seqByStn.get(String(r.fromStationId || '')) ??
@@ -610,60 +636,74 @@ async function tripLive(fav: TripFav): Promise<Result> {
         provider,
         fav.from.stationId || '',
         fav.from.arsId || '',
-      ).catch(() => []),
+      ),
       stationPassingRoutes(
         provider,
         fav.to.stationId || '',
         fav.to.arsId || '',
-      ).catch(() => []),
+      ),
     ])
     const toMap = new Map(toRoutes.map((r) => [r.routeId, r]))
-    const direct = fromRoutes.filter((r) => {
-      const m = toMap.get(r.routeId)
-      return m && (r.staOrder == null || m.staOrder == null || r.staOrder < m.staOrder)
-    })
-    if (direct.length) {
-      const trips: Trip[] = await Promise.all(
-        direct.slice(0, 5).map(async (r) => {
-          const dest = toMap.get(r.routeId)!
-          const { stops } = await routeStops(provider, r.routeId).catch(() => ({
-            stops: [] as Point[],
-          }))
-          const lo = r.staOrder ?? 1
-          const hi = dest.staOrder ?? stops.length
-          const seg = stops.filter((s) => !s.isPass && s.seq >= lo && s.seq <= hi)
-          const usedStops =
-            seg.length >= 2
-              ? seg
-              : [
-                  { name: fav.from.name, seq: 1 },
-                  { name: fav.to.name, seq: 2 },
-                ]
-          const minutes = Math.max(4, (usedStops.length - 1) * 2)
-          return {
-            minutes,
-            transfers: 0,
-            legs: [
-              {
-                label: r.routeName,
-                dir: r.direction,
-                stops: usedStops,
-                minutes,
-              },
-            ],
-          }
-        }),
+    const direct = fromRoutes.filter((route) => {
+      const dest = toMap.get(route.routeId)
+      return (
+        dest &&
+        (!fav.routeId || route.routeId === fav.routeId) &&
+        (!fav.routeName || route.routeName === fav.routeName)
       )
+    })
+    const results = await Promise.allSettled(
+      direct.map(async (route): Promise<Trip | undefined> => {
+        const dest = toMap.get(route.routeId)!
+        const { stops } = await routeStops(provider, route.routeId)
+        const matches = (point: Point, endpoint: TripEndpoint) =>
+          Boolean(
+            (endpoint.arsId && point.arsId === endpoint.arsId) ||
+            (endpoint.stationId && point.stationId === endpoint.stationId),
+          )
+        const from =
+          stops.find((s) => s.seq === route.staOrder && matches(s, fav.from)) ??
+          stops.find((s) => matches(s, fav.from))
+        const to =
+          from &&
+          (stops.find(
+            (s) =>
+              s.seq === dest.staOrder && s.seq > from.seq && matches(s, fav.to),
+          ) ??
+            stops.find((s) => s.seq > from.seq && matches(s, fav.to)))
+        if (!from || !to) return
+        const segment = stops.filter(
+          (s) => !s.isPass && s.seq >= from.seq && s.seq <= to.seq,
+        )
+        if (segment.length < 2) return
+        const minutes = Math.max(4, (segment.length - 1) * 2)
+        return {
+          routeId: route.routeId,
+          minutes,
+          transfers: 0,
+          legs: [
+            {
+              label: route.routeName,
+              dir: route.direction,
+              stops: segment,
+              minutes,
+            },
+          ],
+        }
+      }),
+    )
+    const trips = results.flatMap((r) =>
+      r.status === 'fulfilled' && r.value ? [r.value] : [],
+    )
+    if (trips.length)
       return { trips: trips.sort((a, b) => a.minutes - b.minutes) }
-    }
+    if (results.some((r) => r.status === 'rejected'))
+      return { warning: '경로 정류장 정보를 불러오지 못했습니다' }
   }
   return {
     trips: [],
     warning:
-      short(fav.from.name, 8) +
-      '→' +
-      short(fav.to.name, 8) +
-      ' 직통 버스 없음',
+      short(fav.from.name, 8) + '→' + short(fav.to.name, 8) + ' 직통 버스 없음',
   }
 }
 
@@ -675,7 +715,7 @@ export async function live(id: string, cfg: Settings): Promise<Result> {
     return arriveLive(fav)
   }
   if (mode === 'track') {
-    const fav = cfg.tracks.find((t) => t.id === key)
+    const fav = trackingFavorites(cfg).find((t) => t.id === key)
     if (!fav) throw Error('즐겨찾기 노선 없음')
     return trackLive(fav)
   }

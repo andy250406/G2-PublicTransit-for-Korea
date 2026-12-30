@@ -3,7 +3,6 @@ import {
   ImageContainerProperty,
   CreateStartUpPageContainer,
   ImageRawDataUpdate,
-  TextContainerUpgrade,
   waitForEvenAppBridge,
   OsEventTypeList as E,
   ImageRawDataUpdateResult,
@@ -24,74 +23,87 @@ export async function connect(
 ) {
   const b = await waitForEvenAppBridge()
 
-  const textObject = [0, 1, 2].map((i) => ({
-    containerID: i + 1,
-    containerName: 'head' + i,
-    xPosition: [12, 239, 406][i],
-    yPosition: 3,
-    width: [221, 155, 170][i],
-    height: 31,
-    paddingLength: 0,
-    borderWidth: 0,
-    borderColor: 0,
-    isEventCapture: i === 0 ? 1 : 0,
-    content: '',
-  }))
-  const imageObject = [0, 1, 2, 3].map((i) => ({
-    containerID: i + 4,
-    containerName: 'tile' + i,
-    xPosition: (i % 2) * 288,
-    yPosition: 36 + 126 * Math.floor(i / 2),
-    width: 288,
-    height: 126,
-  }))
+  // The HUD is rendered in the image tiles. The blank container only receives input.
+  const textObject = [
+    new TextContainerProperty({
+      containerID: 1,
+      containerName: 'input',
+      xPosition: 0,
+      yPosition: 0,
+      width: 576,
+      height: 288,
+      paddingLength: 0,
+      borderWidth: 0,
+      isEventCapture: 1,
+      content: ' ',
+      zOrderIndex: 1,
+    }),
+  ]
+  const imageObject = [0, 1, 2, 3].map(
+    (i) =>
+      new ImageContainerProperty({
+        containerID: i + 2,
+        containerName: 'tile' + i,
+        xPosition: (i % 2) * 288,
+        yPosition: 144 * Math.floor(i / 2),
+        width: 288,
+        height: 144,
+        zOrderIndex: i + 2,
+      }),
+  )
+  bridge = b
   const result = await b.createStartUpPageContainer(
     new CreateStartUpPageContainer({
-      containerTotalNum: 7,
-      textObject: textObject.map((v) => new TextContainerProperty(v)),
-      imageObject: imageObject.map((v) => new ImageContainerProperty(v)),
+      containerTotalNum: 5,
+      textObject,
+      imageObject,
     }),
   )
   if (result !== 0) {
     ready('G2 미리보기 · 연결 대기')
+    restore(await b.getLocalStorage('preferences_v2'))
     return
   }
-  bridge = b
   active = true
   ready('G2 연결됨')
-  let pressed = false
+  let tap: ReturnType<typeof setTimeout> | undefined
   const unsubscribe = b.onEvenHubEvent((e) => {
-    const envelope = e.sysEvent || e.textEvent
-    if (!envelope) return
-    const t = envelope.eventType ?? E.CLICK_EVENT
+    const types = [e.sysEvent, e.textEvent, e.listEvent]
+      .filter((event) => event != null)
+      .map((event) => event.eventType ?? E.CLICK_EVENT)
+    const t = types.find((type) => type !== E.CLICK_EVENT) ?? types[0]
     if (t === E.DOUBLE_CLICK_EVENT) {
-      void b.shutDownPageContainer(1)
+      clearTimeout(tap)
+      if (active) input('back')
       return
     }
     if (t === E.SYSTEM_EXIT_EVENT || t === E.ABNORMAL_EXIT_EVENT) {
+      clearTimeout(tap)
       active = false
       visible(false)
       unsubscribe()
       return
     }
     if (t === E.FOREGROUND_EXIT_EVENT || t === E.FOREGROUND_ENTER_EVENT) {
+      clearTimeout(tap)
       active = t === E.FOREGROUND_ENTER_EVENT
       sent = []
       visible(active)
       return
     }
-    if (t === E.LONG_PRESS_RELEASE_EVENT) {
-      pressed = false
+    if (!active) return
+    if (t === E.LONG_PRESS_EVENT || t === E.LONG_PRESS_RELEASE_EVENT) {
+      clearTimeout(tap)
       return
     }
-    if (t === E.LONG_PRESS_EVENT) {
-      if (!pressed) input('back')
-      pressed = true
-      return
+    if (t === E.SCROLL_TOP_EVENT || t === E.SCROLL_BOTTOM_EVENT) {
+      clearTimeout(tap)
+      input(t === E.SCROLL_TOP_EVENT ? 'up' : 'down')
     }
-    if (t === E.SCROLL_TOP_EVENT) input('up')
-    if (t === E.SCROLL_BOTTOM_EVENT) input('down')
-    if (t === E.CLICK_EVENT) input('pick')
+    if (t === E.CLICK_EVENT) {
+      clearTimeout(tap)
+      tap = setTimeout(() => input('pick'), 350)
+    }
   })
   const saved = await b.getLocalStorage('preferences_v2')
   restore(saved)
@@ -119,13 +131,12 @@ export async function location(callback: (a: number, b: number) => void) {
 }
 export async function display(
   canvas: HTMLCanvasElement,
-  heads: string[],
   warn: (msg: string) => void,
 ) {
   if (!active || !bridge) return
   if (busy) {
     pending = () => {
-      void display(canvas, heads, warn).catch(() => warn('전송 오류'))
+      void display(canvas, warn).catch(() => warn('전송 오류'))
     }
     return
   }
@@ -133,23 +144,23 @@ export async function display(
   try {
     const tile = document.createElement('canvas')
     tile.width = 288
-    tile.height = 126
+    tile.height = 144
     const ctx = tile.getContext('2d', { willReadFrequently: true })!
-    const frame = [...heads]
+    const frame: string[] = []
     for (let i = 0; i < 4; i++) {
       ctx.drawImage(
         canvas,
         (i % 2) * 288,
-        36 + Math.floor(i / 2) * 126,
+        Math.floor(i / 2) * 144,
         288,
-        126,
+        144,
         0,
         0,
         288,
-        126,
+        144,
       )
       // Map green preview intensity to full grayscale before the SDK converts to 4 bits.
-      const gray = ctx.getImageData(0, 0, 288, 126)
+      const gray = ctx.getImageData(0, 0, 288, 144)
       for (let n = 0; n < gray.data.length; n += 4)
         gray.data[n] = gray.data[n + 2] = gray.data[n + 1]
       ctx.putImageData(gray, 0, 0)
@@ -158,23 +169,13 @@ export async function display(
     for (const [i, content] of frame.entries()) {
       if (sent[i] === content || !active) continue
       const ok =
-        i < 3
-          ? await bridge.textContainerUpgrade(
-              new TextContainerUpgrade({
-                containerID: i + 1,
-                containerName: 'head' + i,
-                content,
-              }),
-            )
-          : (await bridge.updateImageRawData(
-              new ImageRawDataUpdate({
-                containerID: i + 1,
-                containerName: 'tile' + (i - 3),
-                imageData: Uint8Array.from(atob(content), (c) =>
-                  c.charCodeAt(0),
-                ),
-              }),
-            )) === ImageRawDataUpdateResult.success
+        (await bridge.updateImageRawData(
+          new ImageRawDataUpdate({
+            containerID: i + 2,
+            containerName: 'tile' + i,
+            imageData: Uint8Array.from(atob(content), (c) => c.charCodeAt(0)),
+          }),
+        )) === ImageRawDataUpdateResult.success
       if (ok) sent[i] = content
       else warn('G2 전송 실패')
     }

@@ -1,3 +1,4 @@
+import { trackingFavorites } from './transit.ts'
 import {
   axis,
   defaultFonts,
@@ -155,7 +156,15 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
   const age = s.age < 0 ? '--' : Math.min(999, s.age) + ''
   text(header, 13, 17, f.header, 'left', 225, 1, true)
   text(s.clock, 288, 17, Math.max(14, f.header - 1), 'center')
-  text('↻ ' + age + 'sec', 562, 17, Math.max(13, f.header - 2), 'right', 155, 0.93)
+  text(
+    '↻ ' + age + 'sec',
+    570,
+    17,
+    Math.max(13, f.header - 2),
+    'right',
+    155,
+    0.93,
+  )
   bar(12, 564, 36, 1, 0.45)
 
   if (s.menu) {
@@ -226,7 +235,7 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
       210,
     )
   } else if (mode === 'track' && r.cars) {
-    const favTrack = cfg.tracks.find((t) => t.id === key)
+    const favTrack = trackingFavorites(cfg).find((t) => t.id === key)
     const allStops = r.stops || []
     const focusSeqs = favTrack?.focusStops.map((p) => p.seq) || []
     const stops = windowFor(allStops, focusSeqs)
@@ -268,7 +277,8 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
         280,
       )
     })
-    if (!cars.length) text('구간 내 운행 차량 없음', 288, 198, f.trackList, 'center')
+    if (!cars.length)
+      text('구간 내 운행 차량 없음', 288, 198, f.trackList, 'center')
   } else if (mode === 'arrive' && r.rows?.length) {
     const rows = r.rows
     const first = rows[0]
@@ -357,14 +367,13 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
   }
 
   text(s.hint, 288, 266, 16, 'center', 550, 0.78)
-  return [header, s.clock, '↻ ' + age + 'sec']
 }
 
 export function heading(id: string, cfg: Settings) {
   if (!id) return '대중교통'
   const [mode, key] = parseEntryId(id)
   if (mode === 'track') {
-    const t = cfg.tracks.find((x) => x.id === key)
+    const t = trackingFavorites(cfg).find((x) => x.id === key)
     return t ? t.routeName : key
   }
   return title(id, cfg)

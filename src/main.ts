@@ -1,3 +1,4 @@
+import { trackingFavorites } from './transit.ts'
 import './style.css'
 import {
   defaultFonts,
@@ -22,6 +23,7 @@ import type {
   Settings,
   StationSearchResult,
   TrackFav,
+  Trip,
   TripEndpoint,
   TripFav,
 } from './transit.ts'
@@ -78,6 +80,18 @@ let tripFromResults: StationSearchResult[] = []
 let tripToResults: StationSearchResult[] = []
 let tripFromPicked: TripEndpoint | null = null
 let tripToPicked: TripEndpoint | null = null
+let tripResults: Trip[] = []
+let tripSearchLoading = false
+let tripSearchMessage = ''
+let tripSearchVersion = 0
+
+function clearTripResults() {
+  tripSearchVersion++
+  tripResults = []
+  tripSearchLoading = false
+  tripSearchMessage = ''
+}
+
 let tripSearching: '' | 'from' | 'to' = ''
 
 let customFilter = ''
@@ -127,9 +141,9 @@ function selectionPayload(target: string) {
   return JSON.stringify({
     widget: target,
     arrives: cfg.arrives.filter((a) => arriveIds.has(a.id)),
-    tracks: cfg.tracks.filter((t) => trackIds.has(t.id)),
+    tracks: trackingFavorites(cfg).filter((t) => trackIds.has(t.id)),
     trips: cfg.trips.filter((t) => tripIds.has(t.id)),
-    custom: items,
+    custom: target === 'custom' ? items : [],
     live: true,
   })
 }
@@ -146,11 +160,18 @@ function save() {
   if (bridge) {
     storage = storage
       .then(async () => {
-        if (
-          !(await bridge!.setLocalStorage('preferences_v2', json)) ||
-          !(await bridge!.setLocalStorage('transitSelection', sel))
+        const preferencesSaved = await bridge!.setLocalStorage(
+          'preferences_v2',
+          json,
         )
-          throw Error()
+        const widgetSaved = await bridge!.setLocalStorage(
+          'transitSelection',
+          sel,
+        )
+        el('widgetStatus').textContent = widgetSaved
+          ? '위젯 대상이 Even 앱에 저장됐습니다.'
+          : '위젯 대상을 Even 앱에 저장하지 못했습니다.'
+        if (!preferencesSaved) throw Error()
         message('안경 설정 저장됨')
       })
       .catch(() => message('Even 앱 설정 저장 실패'))
@@ -207,10 +228,8 @@ function openInitial() {
   renderSettingsPanel()
   if (cfg.start && cfg.custom.length) {
     change('custom', cfg.custom[0])
-  } else if (list().length) {
-    change(mode, list()[0])
   } else {
-    change(mode, undefined, false)
+    change(mode, undefined, true)
   }
 }
 
@@ -234,7 +253,10 @@ function showAlert() {
   }
 }
 
-async function apiGet<T>(path: string, params: Record<string, string>): Promise<T> {
+async function apiGet<T>(
+  path: string,
+  params: Record<string, string>,
+): Promise<T> {
   if (!hasServer) throw Error('실시간 API 서버 주소가 설정되지 않았습니다')
   const url = api + path + '?' + new URLSearchParams(params)
   const res = await fetch(url, {
@@ -259,6 +281,18 @@ async function refresh() {
       selection: selectionPayload(id),
     })
     if (current !== generation || guide) return
+    if (id.startsWith('trip:') && next.trips) {
+      const saved = cfg.trips.find((t) => t.id === parseEntryId(id)[1])
+      if (saved?.routeId || saved?.routeName) {
+        next.trips = next.trips.filter((trip) =>
+          saved.routeId && trip.routeId
+            ? trip.routeId === saved.routeId
+            : trip.legs[0]?.label === saved.routeName,
+        )
+        if (!next.trips.length && !next.warning)
+          next.warning = '저장한 경로를 찾을 수 없습니다'
+      }
+    }
     data = next
     msg = next.warning || ''
     if (next.rows || next.cars || next.trips) updated = Date.now()
@@ -283,7 +317,7 @@ function pageCount() {
   if (data.rows) return Math.max(1, Math.ceil((data.rows.length - 1) / 3))
   if (data.cars) {
     const [, key] = parseEntryId(id)
-    const fav = cfg.tracks.find((t) => t.id === key)
+    const fav = trackingFavorites(cfg).find((t) => t.id === key)
     const stops = windowFor(
       data.stops || [],
       fav?.focusStops.map((f) => f.seq) || [],
@@ -308,8 +342,12 @@ function render() {
   const isCustom = mode === 'custom' && view === 'detail' && !!id
   let hint =
     view === 'detail' && id
-      ? '탭 새로고침  ·  길게 뒤로'
-      : '아래 검색에서 항목을 추가하세요'
+      ? '탭 새로고침  ·  두 번 탭 뒤로'
+      : view === 'root'
+        ? '스크롤 이동  ·  탭 선택  ·  두 번 탭 종료'
+        : list().length
+          ? '스크롤 이동  ·  탭 선택  ·  두 번 탭 뒤로'
+          : '휴대폰에서 즐겨찾기를 추가하세요'
   if (isCustom) {
     hint =
       cfg.custom.indexOf(id) +
@@ -331,10 +369,10 @@ function render() {
         ? guide.index === guide.trip.legs.length - 1
           ? '탭 안내 종료'
           : '탭 다음 구간'
-        : '탭 다음 정류장  ·  길게 종료')
+        : '탭 다음 정류장  ·  두 번 탭 뒤로')
   }
 
-  const heads = draw(canvas, {
+  draw(canvas, {
     cfg,
     id,
     data,
@@ -356,7 +394,7 @@ function render() {
   })
   el('notice').textContent =
     (id ? title(id, cfg) + '  ·  ' : '') + (msg || hint)
-  void display(canvas, heads, statusText).catch(() => statusText('전송 오류'))
+  void display(canvas, statusText).catch(() => statusText('전송 오류'))
 }
 
 function startLeg(index: number) {
@@ -416,6 +454,10 @@ function act(key: Action) {
   const d = key === 'up' ? -1 : 1
   const wrap = (index: number, n: number) => (index + d + n) % Math.max(n, 1)
   if (key === 'back') {
+    if (view === 'root') {
+      void bridge?.shutDownPageContainer(0)
+      return
+    }
     if (guide) {
       stopGuide()
       void refresh()
@@ -443,7 +485,7 @@ function act(key: Action) {
     }
   } else if (view !== 'detail') {
     if (key === 'pick') {
-      if (view === 'root') return goMode(modesList[choice])
+      if (view === 'root') return change(modesList[choice])
       if (list()[choice]) return change(mode, list()[choice])
     } else {
       choice = wrap(choice, view === 'root' ? 4 : list().length)
@@ -491,16 +533,17 @@ function renderFavorites() {
     bar.className = 'item active'
     const info = document.createElement('div')
     info.className = 'item-main'
-    info.innerHTML =
-      '<span class="item-title">' +
+    const label = document.createElement('span')
+    label.className = 'item-title'
+    label.textContent =
       item.label +
       ' · ' +
       short(item.stops[0].name, 10) +
       ' → ' +
-      short(item.stops.at(-1)!.name, 10) +
-      '</span><small>예상 ' +
-      item.minutes +
-      '분</small>'
+      short(item.stops.at(-1)!.name, 10)
+    const duration = document.createElement('small')
+    duration.textContent = '예상 ' + item.minutes + '분'
+    info.append(label, duration)
     bar.append(
       info,
       btn(
@@ -527,18 +570,20 @@ function renderFavorites() {
       const sp = document.createElement('span')
       sp.className = 'item-title'
       sp.textContent =
-        t.minutes +
-        '분 · ' +
-        t.legs.map((l) => l.label).join(' → ')
+        t.minutes + '분 · ' + t.legs.map((l) => l.label).join(' → ')
       main.append(sp)
       row.append(
         main,
-        btn('안내 시작', () => {
-          choice = i
-          startTrip()
-          renderFavorites()
-          render()
-        }, 'primary-btn'),
+        btn(
+          '안내 시작',
+          () => {
+            choice = i
+            startTrip()
+            renderFavorites()
+            render()
+          },
+          'primary-btn',
+        ),
       )
       nodes.push(row)
     })
@@ -579,7 +624,7 @@ function renderFavorites() {
         }
       }
     } else if (entryMode === 'track') {
-      const fav = cfg.tracks.find((t) => t.id === key)
+      const fav = trackingFavorites(cfg).find((t) => t.id === key)
       if (fav) {
         const sub = document.createElement('small')
         sub.textContent =
@@ -587,7 +632,10 @@ function renderFavorites() {
           (fav.focusStops.length
             ? ' · ★ ' + fav.focusStops.map((s) => short(s.name, 8)).join(', ')
             : fav.startName
-              ? ' · ' + short(fav.startName, 8) + ' ↔ ' + short(fav.endName || '', 8)
+              ? ' · ' +
+                short(fav.startName, 8) +
+                ' ↔ ' +
+                short(fav.endName || '', 8)
               : '')
         main.append(sub)
       }
@@ -629,6 +677,7 @@ function renderFavorites() {
             cfg.arrives = cfg.arrives.filter((a) => a.id !== key)
           } else if (entryMode === 'track') {
             cfg.tracks = cfg.tracks.filter((t) => t.id !== key)
+            if (!cfg.hiddenTracks.includes(key)) cfg.hiddenTracks.push(key)
           } else if (entryMode === 'trip') {
             cfg.trips = cfg.trips.filter((t) => t.id !== key)
           }
@@ -646,7 +695,9 @@ function renderFavorites() {
     const empty = document.createElement('div')
     empty.className = 'empty-msg'
     empty.textContent =
-      '등록된 ' + modes[mode] + ' 즐겨찾기가 없습니다. 아래에서 검색해 추가하세요.'
+      '등록된 ' +
+      modes[mode] +
+      ' 즐겨찾기가 없습니다. 아래에서 검색해 추가하세요.'
     nodes.push(empty)
   }
 
@@ -681,6 +732,10 @@ function toggleArriveRoute(station: StationSearchResult, route: PassingRoute) {
       staOrder: route.staOrder,
       direction: route.direction,
     })
+  }
+  if (!exists) {
+    const trackId = station.provider + ':' + route.routeId
+    cfg.hiddenTracks = cfg.hiddenTracks.filter((id) => id !== trackId)
   }
   commitChange(entryId('arrive', favId))
 }
@@ -728,7 +783,8 @@ function renderArriveAdder(box: HTMLElement) {
     if (arriveQuery && !arriveSearching) {
       const p = document.createElement('div')
       p.className = 'empty-msg'
-      p.textContent = '검색 결과가 없습니다. 다른 정류장명이나 번호로 검색해 보세요.'
+      p.textContent =
+        '검색 결과가 없습니다. 다른 정류장명이나 번호로 검색해 보세요.'
       box.append(p)
     }
     return
@@ -811,7 +867,10 @@ function renderArriveAdder(box: HTMLElement) {
           const rn = document.createElement('strong')
           rn.textContent = rt.routeName
           const sm = document.createElement('small')
-          sm.textContent = [rt.direction ? rt.direction + ' 방면' : '', rt.arrmsg]
+          sm.textContent = [
+            rt.direction ? rt.direction + ' 방면' : '',
+            rt.arrmsg,
+          ]
             .filter(Boolean)
             .join(' · ')
           left.append(rn, sm)
@@ -902,7 +961,7 @@ function renderTrackAdder(box: HTMLElement) {
       expandedRouteKey = key
       expandedRouteStops = []
       selectedFocusSeqs.clear()
-      const existing = cfg.tracks.find((t) => t.id === key)
+      const existing = trackingFavorites(cfg).find((t) => t.id === key)
       existing?.focusStops.forEach((s) => selectedFocusSeqs.add(s.seq))
       loadingStops = true
       renderAdder()
@@ -963,7 +1022,10 @@ function renderTrackAdder(box: HTMLElement) {
             if (cb.checked) selectedFocusSeqs.add(s.seq)
             else selectedFocusSeqs.delete(s.seq)
           }
-          lbl.append(cb, s.seq + '. ' + s.name + (s.arsId ? ' (' + s.arsId + ')' : ''))
+          lbl.append(
+            cb,
+            s.seq + '. ' + s.name + (s.arsId ? ' (' + s.arsId + ')' : ''),
+          )
           checks.append(lbl)
         })
         sub.append(checks)
@@ -986,6 +1048,7 @@ function renderTrackAdder(box: HTMLElement) {
               turnSeq: expandedRouteTurn,
               focusStops,
             }
+            cfg.hiddenTracks = cfg.hiddenTracks.filter((id) => id !== key)
             const idx = cfg.tracks.findIndex((t) => t.id === key)
             if (idx >= 0) cfg.tracks[idx] = fav
             else cfg.tracks.push(fav)
@@ -1027,7 +1090,8 @@ function renderTripAdder(box: HTMLElement) {
     inp.oninput = () => setQuery(inp.value)
     const submit = document.createElement('button')
     submit.type = 'submit'
-    submit.textContent = tripSearching === slot ? '검색 중…' : labelText + ' 검색'
+    submit.textContent =
+      tripSearching === slot ? '검색 중…' : labelText + ' 검색'
     submit.disabled = tripSearching === slot
     bar.onsubmit = async (e) => {
       e.preventDefault()
@@ -1054,18 +1118,22 @@ function renderTripAdder(box: HTMLElement) {
     if (picked) {
       const pk = document.createElement('div')
       pk.className = 'trip-picked'
-      pk.innerHTML =
-        '<span><strong>' +
+      const name = document.createElement('span')
+      name.textContent =
         labelText +
-        ':</strong> ' +
+        ' ' +
         picked.name +
-        (picked.arsId ? ' (' + picked.arsId + ')' : '') +
-        '</span>'
+        (picked.arsId ? ' (' + picked.arsId + ')' : '')
+      pk.append(name)
       pk.append(
-        btn('변경', () => {
-          setPicked(null)
-          renderAdder()
-        }, 'ghost-btn'),
+        btn(
+          '변경',
+          () => {
+            setPicked(null)
+            renderAdder()
+          },
+          'ghost-btn',
+        ),
       )
       wrap.append(pk)
     } else if (results.length) {
@@ -1092,12 +1160,11 @@ function renderTripAdder(box: HTMLElement) {
         badge.className = 'badge ' + st.provider
         badge.textContent = st.provider === 'seoul' ? '서울' : '경기'
         const info = document.createElement('div')
-        info.innerHTML =
-          '<div style="font-weight:600">' +
-          st.name +
-          '</div><small>' +
-          (st.arsId ? '번호 ' + st.arsId : st.stationId) +
-          '</small>'
+        const name = document.createElement('strong')
+        name.textContent = st.name
+        const number = document.createElement('small')
+        number.textContent = st.arsId ? '번호 ' + st.arsId : st.stationId
+        info.append(name, number)
         head.append(badge, info)
         row.append(head)
         rl.append(row)
@@ -1115,7 +1182,10 @@ function renderTripAdder(box: HTMLElement) {
     tripFromResults,
     (v) => (tripFromResults = v),
     tripFromPicked,
-    (v) => (tripFromPicked = v),
+    (v) => {
+      tripFromPicked = v
+      clearTripResults()
+    },
   )
   makeSlot(
     'to',
@@ -1125,35 +1195,92 @@ function renderTripAdder(box: HTMLElement) {
     tripToResults,
     (v) => (tripToResults = v),
     tripToPicked,
-    (v) => (tripToPicked = v),
+    (v) => {
+      tripToPicked = v
+      clearTripResults()
+    },
   )
 
-  const addTripBtn = btn(
-    '+ 경로 즐겨찾기 추가',
-    () => {
+  const search = btn(
+    tripSearchLoading ? '경로 검색 중…' : '경로 검색',
+    async () => {
       if (!tripFromPicked || !tripToPicked) return
-      const tid =
-        (tripFromPicked.arsId || tripFromPicked.stationId || tripFromPicked.name) +
-        '>' +
-        (tripToPicked.arsId || tripToPicked.stationId || tripToPicked.name)
-      if (!cfg.trips.some((t) => t.id === tid)) {
-        const fav: TripFav = {
-          id: tid,
-          from: tripFromPicked,
-          to: tripToPicked,
-        }
-        cfg.trips.push(fav)
+      clearTripResults()
+      const version = tripSearchVersion
+      tripSearchLoading = true
+      const draft: TripFav = {
+        id: 'search',
+        from: tripFromPicked,
+        to: tripToPicked,
       }
-      tripFromPicked = null
-      tripToPicked = null
-      tripFromQuery = ''
-      tripToQuery = ''
-      commitChange(entryId('trip', tid))
+      renderAdder()
+      try {
+        const result = await apiGet<Result>('/api/status', {
+          selection: JSON.stringify({ widget: 'trip:search', trips: [draft] }),
+        })
+        if (version !== tripSearchVersion) return
+        tripResults = result.trips || []
+        tripSearchMessage =
+          result.warning || (tripResults.length ? '' : '검색 결과 없음')
+      } catch {
+        if (version === tripSearchVersion)
+          tripSearchMessage = '경로 검색 실패 · 연결을 확인하세요'
+      } finally {
+        if (version === tripSearchVersion) {
+          tripSearchLoading = false
+          renderAdder()
+        }
+      }
     },
     'primary-btn',
   )
-  addTripBtn.disabled = !tripFromPicked || !tripToPicked
-  box.append(addTripBtn)
+  search.disabled = !tripFromPicked || !tripToPicked || tripSearchLoading
+  box.append(search)
+  if (tripSearchMessage) {
+    const status = document.createElement('p')
+    status.textContent = tripSearchMessage
+    box.append(status)
+  }
+  if (!tripFromPicked || !tripToPicked) return
+  const from = tripFromPicked
+  const to = tripToPicked
+  const stationKey = (s: TripEndpoint) =>
+    [s.provider, s.stationId || s.arsId || s.name].join(':')
+  const candidates = document.createElement('div')
+  candidates.className = 'sub-list'
+  for (const trip of tripResults) {
+    const routeName = trip.legs[0]?.label
+    if (!routeName) continue
+    const tid = [
+      stationKey(from),
+      stationKey(to),
+      trip.routeId || routeName,
+    ].join('>')
+    const row = document.createElement('div')
+    row.className = 'sub-item'
+    const description = document.createElement('span')
+    description.textContent =
+      trip.legs.map((leg) => leg.label).join(' → ') +
+      ' · 약 ' +
+      trip.minutes +
+      '분 · 환승 ' +
+      trip.transfers +
+      '회'
+    const added = cfg.trips.some((saved) => saved.id === tid)
+    const add = btn(
+      added ? '✓ 추가됨' : '+ 즐겨찾기',
+      () => {
+        if (cfg.trips.some((saved) => saved.id === tid)) return
+        cfg.trips.push({ id: tid, from, to, routeId: trip.routeId, routeName })
+        commitChange(entryId('trip', tid))
+      },
+      'primary-btn',
+    )
+    add.disabled = added
+    row.append(description, add)
+    candidates.append(row)
+  }
+  box.append(candidates)
 }
 
 function renderCustomAdder(box: HTMLElement) {
@@ -1230,6 +1357,35 @@ function phone() {
   renderAdder()
 }
 
+let widgetRequest = 0
+
+async function refreshWidgetPreview() {
+  const request = ++widgetRequest
+  if (!(el('widgetPanel') as HTMLDetailsElement).open) return
+
+  const renderCards = (cards: { summary: string; detail: string }) => {
+    if (request !== widgetRequest) return
+    el('card').textContent = cards.summary
+    el('expanded').textContent = cards.detail
+  }
+  if (!cfg.widget) {
+    renderCards(widget(cfg, [], '대시보드'))
+    return
+  }
+  try {
+    renderCards(
+      await apiGet<{ summary: string; detail: string }>('/api/widget', {
+        selection: selectionPayload(cfg.widget),
+      }),
+    )
+  } catch {
+    renderCards({
+      summary: '위젯 데이터를 불러오지 못했습니다.',
+      detail: '교통정보 서버 연결을 확인하세요.',
+    })
+  }
+}
+
 function renderWidgetPanel() {
   const all = entries(cfg).map((v) => [v, labelOf(v)])
   const pairs = cfg.custom.length
@@ -1242,9 +1398,10 @@ function renderWidgetPanel() {
       : [new Option('즐겨찾기를 먼저 추가하세요', '')]),
   )
   sel.value = cfg.widget
-  const w = widget(cfg, [], '미리보기 · ' + clock())
-  el('card').textContent = w.summary
-  el('expanded').textContent = w.detail
+  if (!bridge)
+    el('widgetStatus').textContent =
+      '안경 위젯 설정 저장은 Even 앱에서 할 수 있습니다.'
+  void refreshWidgetPreview()
 }
 
 const fontSpecs: {
@@ -1297,7 +1454,9 @@ function renderSettingsPanel() {
   inputEl('start').checked = cfg.start
   inputEl('alert').checked = cfg.alert
   el('endpoint').textContent = hasServer
-    ? '연결 서버: ' + (api || '로컬 개발 서버 (127.0.0.1:8787)') + ' · 서울/경기 실시간 (API 키 불필요)'
+    ? '연결 서버: ' +
+      (api || '로컬 개발 서버 (127.0.0.1:8787)') +
+      ' · 서울/경기 실시간 (API 키 불필요)'
     : 'API 서버 주소(VITE_TRANSIT_URL)가 설정되지 않았습니다. Cloudflare Workers 등에 배포 후 주소를 연결하세요.'
 }
 
@@ -1309,6 +1468,7 @@ el('openWidget').onclick = () => {
   ;(el('widgetPanel') as HTMLDetailsElement).open = true
   el('widgetPanel').scrollIntoView({ behavior: 'smooth' })
 }
+el('widgetPanel').ontoggle = () => void refreshWidgetPreview()
 el('openSettings').onclick = () => {
   ;(el('settings') as HTMLDetailsElement).open = true
   el('settings').scrollIntoView({ behavior: 'smooth' })
@@ -1361,5 +1521,7 @@ setInterval(() => {
 setInterval(() => {
   if (active && id && !id.startsWith('trip:')) void refresh()
 }, 5000)
+
+setInterval(() => void refreshWidgetPreview(), 60000)
 
 window.addEventListener('pagehide', stopGuide)
