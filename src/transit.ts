@@ -88,6 +88,7 @@ export type TripFav = {
   routeId?: string
   routeName?: string
   journey?: Trip
+  googleRank?: number
 }
 
 export type Vehicle = {
@@ -121,6 +122,7 @@ export type Leg = {
 
 export type Trip = {
   routeId?: string
+  googleRank?: number
 
   minutes: number
   legs: Leg[]
@@ -321,7 +323,8 @@ export function title(id: string, cfg: Settings): string {
       short(t.from.name, 10) +
       ' → ' +
       short(t.to.name, 10) +
-      (t.routeName ? ' · ' + t.routeName : '')
+      (t.routeName ? ' · ' + t.routeName : '') +
+      (t.googleRank != null ? ' · 경로 ' + (t.googleRank + 1) : '')
     )
   }
   return '바로보기'

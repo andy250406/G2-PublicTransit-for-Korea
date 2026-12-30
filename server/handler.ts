@@ -1,3 +1,5 @@
+import { googleTransit, RoutesError } from './google-transit.ts'
+import type { GoogleRoutesEnv } from './google-transit.ts'
 import {
   live,
   nearbyStops,
@@ -26,12 +28,19 @@ export async function handleApiRequest(
   url: URL,
   method = 'GET',
   body?: () => Promise<string>,
+  env: GoogleRoutesEnv = {},
 ): Promise<Response> {
   if (method === 'OPTIONS')
     return new Response(null, { status: 204, headers: CORS_HEADERS })
 
   const { pathname, searchParams: q } = url
   try {
+    if (pathname === '/api/transit/routes' && method === 'POST') {
+      const payload = await body?.()
+      if (!payload || payload.length > 4096)
+        return jsonResponse(400, { error: '현재 위치와 목적지를 확인하세요' })
+      return jsonResponse(200, await googleTransit(JSON.parse(payload), env))
+    }
     if (pathname === '/api/search/nearby' && method === 'POST') {
       const payload = await body?.()
       if (!payload || payload.length > 4096)
@@ -127,7 +136,9 @@ export async function handleApiRequest(
       return jsonResponse(200, data[0])
     }
     return jsonResponse(404, { error: '존재하지 않는 경로' })
-  } catch {
+  } catch (error) {
+    if (error instanceof RoutesError)
+      return jsonResponse(error.status, { error: error.message })
     return jsonResponse(400, { error: '잘못된 요청' })
   }
 }

@@ -110,6 +110,57 @@ function clearTripResults() {
 
 let tripSearching: '' | 'from' | 'to' = ''
 
+let googleQuery = ''
+let googleDraft: { destination: string; results: Trip[] } | undefined
+let googleStatus = ''
+let googleSearching = false
+
+async function requestGoogleRoutes(destination: string): Promise<Result> {
+  const origin = await currentPosition()
+  return apiPost('/api/transit/routes', { origin, destination })
+}
+
+function selectedTripFavorite() {
+  const [kind, key] = parseEntryId(id)
+  return kind === 'trip' ? cfg.trips.find((item) => item.id === key) : undefined
+}
+
+async function searchSavedGoogleRoute() {
+  const saved = selectedTripFavorite()
+  if (saved?.googleRank == null || loading || view !== 'detail') return
+  const current = generation
+  loading = true
+  data = { warning: '현재 위치 및 경로 검색 중…' }
+  msg = ''
+  render()
+  renderFavorites()
+  try {
+    const result = await requestGoogleRoutes(saved.to.name)
+    if (current !== generation) return
+    const routes = result.trips || []
+    const rank = routes.findIndex(
+      (route) => route.googleRank === saved.googleRank,
+    )
+    data = result
+    choice = Math.max(0, rank)
+    if (rank < 0 && routes.length)
+      msg = '저장한 순서의 경로가 없어 첫 경로를 표시합니다'
+    updated = routes.length ? Date.now() : 0
+  } catch (error) {
+    if (current === generation)
+      data = {
+        warning:
+          error instanceof Error ? error.message : 'Google 경로 검색 실패',
+      }
+  } finally {
+    if (current === generation) {
+      loading = false
+      render()
+      renderFavorites()
+    }
+  }
+}
+
 let customFilter = ''
 
 function clock() {
@@ -298,7 +349,10 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
     cache: 'no-store',
     ...init,
   })
-  if (res.status === 404 && path.startsWith('/api/search/nearby')) {
+  if (
+    [404, 405].includes(res.status) &&
+    ['/api/search/nearby', '/api/transit/routes'].includes(path)
+  ) {
     throw Error('최신 교통 서버 배포가 필요합니다')
   }
   if (!res.ok) {
@@ -327,12 +381,24 @@ async function refresh() {
     render()
     return
   }
+  const saved = selectedTripFavorite()
+  if (saved?.googleRank != null) {
+    const routes =
+      googleDraft?.destination === saved.to.name ? googleDraft.results : []
+    data = routes.length
+      ? { trips: routes }
+      : { warning: '탭하면 현재 위치에서 경로를 검색합니다' }
+    choice = Math.max(
+      0,
+      routes.findIndex((route) => route.googleRank === saved.googleRank),
+    )
+    render()
+    renderFavorites()
+    return
+  }
   const current = generation
   loading = true
   try {
-    const saved = id.startsWith('trip:')
-      ? cfg.trips.find((t) => t.id === parseEntryId(id)[1])
-      : undefined
     const next = saved?.journey
       ? { trips: [saved.journey] }
       : await apiGet<Result>('/api/status', { selection: selectionPayload(id) })
@@ -482,7 +548,9 @@ function startTrip() {
   if (bridge) {
     void location((lat, lon) => {
       if (guide !== session) return
-      const stops = trip.legs[guide.index].stops
+      const leg = trip.legs[guide.index]
+      if (trip.googleRank != null && leg.label !== '도보') return
+      const stops = leg.stops
       const p = locate(stops, lat, lon)
       if (p == null) {
         guide.gps = false
@@ -558,7 +626,9 @@ function act(key: Action) {
     if (key === 'pick') startTrip()
     else choice = wrap(choice, data.trips.length)
   } else if (key === 'pick') {
-    void refresh()
+    if (selectedTripFavorite()?.googleRank != null)
+      void searchSavedGoogleRoute()
+    else void refresh()
   } else {
     page = wrap(page, pageCount())
   }
@@ -587,6 +657,25 @@ function renderFavorites() {
   el('listCount').textContent = String(items.length)
 
   const nodes: HTMLElement[] = []
+  const google = selectedTripFavorite()
+  if (mode === 'trip' && google?.googleRank != null && !guide) {
+    const search = btn(
+      loading ? '경로 검색 중…' : '현재 위치에서 다시 검색',
+      () => void searchSavedGoogleRoute(),
+      'item',
+    )
+    search.disabled = loading
+    nodes.push(search)
+  }
+  if (
+    (guide?.trip.googleRank != null ||
+      data.trips?.some((t) => t.googleRank != null)) &&
+    mode === 'trip'
+  ) {
+    const source = document.createElement('small')
+    source.textContent = 'Google Maps'
+    nodes.push(source)
+  }
 
   if (guide) {
     const item = guide.trip.legs[guide.index]
@@ -1199,9 +1288,107 @@ function renderTrackAdder(box: HTMLElement) {
   box.append(resWrap)
 }
 
-function renderTripAdder(box: HTMLElement) {
-  el('adderTitle').textContent = '직통 버스 검색 · 출발 및 도착 정류장 선택'
+function renderGoogleAdder(box: HTMLElement) {
+  const form = document.createElement('form')
+  form.className = 'search-bar'
+  const input = document.createElement('input')
+  input.value = googleQuery
+  input.type = 'search'
+  input.maxLength = 180
+  input.placeholder = '목적지 이름 또는 주소'
+  input.setAttribute('aria-label', '목적지 이름 또는 주소')
+  input.oninput = () => {
+    googleQuery = input.value
+  }
+  const submit = document.createElement('button')
+  submit.type = 'submit'
+  submit.className = 'primary-btn'
+  submit.textContent = googleSearching ? '검색 중…' : '경로 검색'
+  submit.disabled = googleSearching
+  form.append(input, submit)
+  form.onsubmit = async (event) => {
+    event.preventDefault()
+    const destination = input.value.trim()
+    if (!destination || googleSearching) return
+    googleSearching = true
+    googleDraft = undefined
+    googleStatus = ''
+    renderAdder()
+    try {
+      const { trips, warning } = await requestGoogleRoutes(destination)
+      googleDraft = { destination, results: trips || [] }
+      googleStatus = warning || ''
+    } catch (error) {
+      googleStatus =
+        error instanceof Error ? error.message : 'Google 경로 검색 실패'
+    } finally {
+      googleSearching = false
+      if (mode === 'trip') renderAdder()
+    }
+  }
+  box.append(form)
+  if (googleStatus) {
+    const status = document.createElement('p')
+    status.setAttribute('role', 'status')
+    status.textContent = googleStatus
+    box.append(status)
+  }
+  const draft = googleDraft
+  if (!draft?.results.length) return
+  const source = document.createElement('small')
+  source.textContent = draft.destination + ' · Google Maps'
+  box.append(source)
+  for (const [index, trip] of draft.results.entries()) {
+    const googleRank = trip.googleRank ?? index
+    const exists = cfg.trips.some(
+      (item) =>
+        item.googleRank === googleRank && item.to.name === draft.destination,
+    )
+    const row = document.createElement('div')
+    row.className = 'sub-item'
+    const description = document.createElement('div')
+    description.textContent =
+      '경로 ' +
+      (googleRank + 1) +
+      ' · 약 ' +
+      trip.minutes +
+      '분 · 환승 ' +
+      trip.transfers +
+      '회'
+    const legList = document.createElement('small')
+    legList.textContent = trip.legs
+      .map((leg) => leg.label + ' ' + short(leg.stops.at(-1)?.name || '', 14))
+      .join(' → ')
+    description.append(legList)
+    const saveButton = btn(
+      exists ? '✓ 추가됨' : '+ 즐겨찾기',
+      () => {
+        if (
+          cfg.trips.some(
+            (item) =>
+              item.googleRank === googleRank &&
+              item.to.name === draft.destination,
+          )
+        )
+          return
+        const item: TripFav = {
+          id: crypto.randomUUID(),
+          from: { name: '현재 위치' },
+          to: { name: draft.destination },
+          googleRank,
+        }
+        cfg.trips.push(item)
+        commitChange(entryId('trip', item.id))
+      },
+      'primary-btn',
+    )
+    saveButton.disabled = exists
+    row.append(description, saveButton)
+    box.append(row)
+  }
+}
 
+function renderTripAdder(box: HTMLElement) {
   const makeSlot = (
     slot: 'from' | 'to',
     labelText: string,
@@ -1475,8 +1662,17 @@ function renderAdder() {
   card.className = 'adder-card'
   if (mode === 'arrive') renderArriveAdder(card)
   else if (mode === 'track') renderTrackAdder(card)
-  else if (mode === 'trip') renderTripAdder(card)
-  else renderCustomAdder(card)
+  else if (mode === 'trip') {
+    el('adderTitle').textContent = '현재 위치에서 대중교통 길찾기'
+    renderGoogleAdder(card)
+    const legacy = document.createElement('details')
+    legacy.open = el('adder').querySelector('details')?.open ?? false
+    const heading = document.createElement('summary')
+    heading.textContent = '정류장 간 직통 버스 검색'
+    legacy.append(heading)
+    renderTripAdder(legacy)
+    card.append(legacy)
+  } else renderCustomAdder(card)
   el('adder').replaceChildren(card)
 }
 

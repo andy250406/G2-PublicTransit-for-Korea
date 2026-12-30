@@ -875,6 +875,7 @@ export async function live(id: string, cfg: Settings): Promise<Result> {
   if (mode === 'trip') {
     const fav = cfg.trips.find((t) => t.id === key)
     if (!fav) throw Error('즐겨찾기 경로 없음')
+    if (fav.googleRank != null) return { warning: '플러그인에서 경로 검색' }
     return fav.journey ? { trips: [fav.journey] } : tripLive(fav)
   }
   return { warning: '지원하지 않는 항목' }

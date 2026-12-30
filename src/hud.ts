@@ -187,24 +187,43 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
     const l = g.trip.legs[g.index]
     const a = l.stops
     const b = a.at(-1)!
-    route(a, [a[0], b], [], g.seq)
+    const googleTrip = g.trip.googleRank != null
+    if (googleTrip) {
+      text(
+        l.label + ' · ' + (g.index + 1) + ' / ' + g.trip.legs.length,
+        17,
+        70,
+        f.tripMain,
+      )
+      text(
+        short(a[0].name, 22) + ' → ' + short(b.name, 22),
+        17,
+        107,
+        f.tripSub + 3,
+      )
+      if (l.dir) text(l.dir, 17, 141, f.tripSub, 'left', 540)
+    } else {
+      route(a, [a[0], b], [], g.seq)
+    }
     const left = a.filter((p) => p.seq > g.seq).length
+    if (!googleTrip)
+      text(
+        l.label +
+          '   ' +
+          (l.dir ? l.dir + (l.label === '도보' ? '' : ' 방면') : '') +
+          '    ' +
+          (g.index + 1) +
+          ' / ' +
+          g.trip.legs.length,
+        17,
+        185,
+        f.tripSub + 2,
+        'left',
+        305,
+      )
     text(
-      l.label +
-        '   ' +
-        (l.dir ? l.dir + ' 방면' : '') +
-        '    ' +
-        (g.index + 1) +
-        ' / ' +
-        g.trip.legs.length,
-      17,
-      185,
-      f.tripSub + 2,
-      'left',
-      305,
-    )
-    text(
-      '현재  ' + short(a.findLast((p) => p.seq <= g.seq)?.name || a[0].name),
+      (googleTrip && l.label !== '도보' ? '승차  ' : '현재  ') +
+        short(a.findLast((p) => p.seq <= g.seq)?.name || a[0].name),
       558,
       185,
       f.tripSub,
@@ -216,8 +235,8 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
         ? '도착  '
         : l.label === '도보'
           ? '이동  '
-          : left === 1
-            ? '다음 하차  '
+          : googleTrip || left === 1
+            ? '하차  '
             : '목적지  ') + short(b.name),
       17,
       226,
@@ -228,7 +247,9 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
       true,
     )
     text(
-      (g.gps ? 'GPS · ' : '수동 · ') + left + '곳 남음',
+      googleTrip
+        ? 'Google Maps'
+        : (g.gps ? 'GPS · ' : '수동 · ') + left + '곳 남음',
       558,
       226,
       f.tripSub + 1,
@@ -312,6 +333,7 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
     const start = Math.floor(s.choice / 3) * 3
     r.trips.slice(start, start + 3).forEach((t, i) => {
       const a = i + start === s.choice
+      const fromGoogle = t.googleRank != null
       const arrival = new Date(
         Date.now() + t.minutes * 60000,
       ).toLocaleTimeString('en-GB', {
@@ -323,9 +345,11 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
         (a ? '▶  ' : '    ') +
           t.minutes +
           '분     ' +
-          (s.savedJourney
-            ? '저장 경로     환승 '
-            : arrival + ' 도착     환승 ') +
+          (fromGoogle
+            ? 'Google Maps · 환승 '
+            : s.savedJourney
+              ? '저장 경로     환승 '
+              : arrival + ' 도착     환승 ') +
           t.transfers +
           '회',
         16,

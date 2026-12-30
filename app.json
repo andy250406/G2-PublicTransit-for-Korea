@@ -2,12 +2,12 @@
   "package_id": "com.andy250406.g2transitkr",
   "edition": "202601",
   "name": "대중교통 알리미",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "min_sdk_version": "0.0.16",
   "min_app_version": "2.5.0",
   "entrypoint": "index.html",
   "permissions": [
-    { "name": "location", "desc": "내 주변 정류장의 거리와 안내 중 현재 위치를 표시합니다." }
+    { "name": "location", "desc": "주변 정류장 검색과 현재 위치에서의 대중교통 길찾기에 사용합니다." }
   ],
   "supported_languages": ["ko"]
 }
