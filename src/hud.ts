@@ -242,7 +242,7 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
     )
     text(
       googleTrip
-        ? 'Google Maps'
+        ? (g.gps ? 'GPS · ' : '') + l.minutes + '분'
         : (g.gps ? 'GPS · ' : '수동 · ') + left + '곳 남음',
       558,
       226,
@@ -325,27 +325,34 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
     rows.slice(offset, offset + 3).forEach((v, i) => row(v, 156 + 42 * i))
   } else if (r.trips?.length) {
     const start = Math.floor(s.choice / 3) * 3
+    const isRail = (label: string) =>
+      /호선|선$|GTX|철도|신분당|수인분당|경의중앙|경춘|우이신설|신림|김포골드|에버라인|서해/i.test(
+        label,
+      )
     r.trips.slice(start, start + 3).forEach((t, i) => {
-      const fromGoogle = t.googleRank != null
-      const arrival = new Date(
-        Date.now() + t.minutes * 60000,
-      ).toLocaleTimeString('en-GB', {
-        timeZone: 'Asia/Seoul',
-        hour: '2-digit',
-        minute: '2-digit',
-      })
+      let busCount = 0
+      let railCount = 0
+      for (const l of t.legs) {
+        if (l.label === '도보') continue
+        if (isRail(l.label)) railCount++
+        else busCount++
+      }
+      const modeSummary =
+        [
+          busCount ? '버스 ' + busCount + '번' : '',
+          railCount ? '지하철 ' + railCount + '번' : '',
+        ]
+          .filter(Boolean)
+          .join('+') || '도보'
       const y = 66 + 74 * i
       if (i + start === s.choice) {
         text('▶', 16, y, f.tripMain, 'left', 24, 1, false)
       }
       text(
         t.minutes +
-          '분     ' +
-          (fromGoogle
-            ? 'Google Maps · 환승 '
-            : s.savedJourney
-              ? '저장 경로     환승 '
-              : arrival + ' 도착     환승 ') +
+          '분 | ' +
+          modeSummary +
+          '   환승 ' +
           t.transfers +
           '회',
         46,
