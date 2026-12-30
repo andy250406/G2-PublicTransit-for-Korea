@@ -171,17 +171,11 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
   if (s.menu) {
     const start = Math.floor(s.choice / 5) * 5
     s.menu.slice(start, start + 5).forEach((v, i) => {
-      const active = i + start === s.choice
-      text(
-        (active ? '▶    ' : '      ') + v,
-        17,
-        61 + i * 43,
-        f.menuItem,
-        'left',
-        530,
-        active ? 1 : 0.66,
-        active,
-      )
+      const y = 66 + i * 46
+      if (i + start === s.choice) {
+        text('▶', 17, y, f.menuItem, 'left', 24, 1, false)
+      }
+      text(v, 46, y, f.menuItem, 'left', 514, 0.95, false)
     })
   } else if (g) {
     const l = g.trip.legs[g.index]
@@ -328,11 +322,10 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
     for (let i = 0; i < 3; i++) bar(16 + i * 187, 184 + i * 187, 122, 2)
     const offset =
       1 + 3 * (s.page % Math.max(1, Math.ceil((rows.length - 1) / 3)))
-    rows.slice(offset, offset + 3).forEach((v, i) => row(v, 151 + 37 * i))
+    rows.slice(offset, offset + 3).forEach((v, i) => row(v, 156 + 42 * i))
   } else if (r.trips?.length) {
     const start = Math.floor(s.choice / 3) * 3
     r.trips.slice(start, start + 3).forEach((t, i) => {
-      const a = i + start === s.choice
       const fromGoogle = t.googleRank != null
       const arrival = new Date(
         Date.now() + t.minutes * 60000,
@@ -341,9 +334,12 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
         hour: '2-digit',
         minute: '2-digit',
       })
+      const y = 66 + 74 * i
+      if (i + start === s.choice) {
+        text('▶', 16, y, f.tripMain, 'left', 24, 1, false)
+      }
       text(
-        (a ? '▶  ' : '    ') +
-          t.minutes +
+        t.minutes +
           '분     ' +
           (fromGoogle
             ? 'Google Maps · 환승 '
@@ -352,13 +348,13 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
               : arrival + ' 도착     환승 ') +
           t.transfers +
           '회',
-        16,
-        61 + 68 * i,
+        46,
+        y,
         f.tripMain,
         'left',
-        540,
-        a ? 1 : 0.7,
-        a,
+        514,
+        0.95,
+        false,
       )
       text(
         t.legs
@@ -368,11 +364,11 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
               : l.label + ' ' + short(l.stops.at(-1)?.name || ''),
           )
           .join(' → '),
-        49,
-        91 + 68 * i,
+        46,
+        y + 32,
         f.tripSub,
         'left',
-        493,
+        514,
         0.8,
       )
     })
@@ -385,14 +381,12 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
             : '조회 중…'
           : '아래 검색에서 즐겨찾기를 추가하세요'),
       288,
-      140,
+      152,
       20,
       'center',
       535,
     )
   }
-
-  text(s.hint, 288, 266, 16, 'center', 550, 0.78)
 }
 
 export function heading(id: string, cfg: Settings) {
