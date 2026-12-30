@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.vite/
+*.ehpk
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example
+.app-build.json
+transit-preview.html

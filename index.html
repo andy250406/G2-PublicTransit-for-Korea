@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#f6f7f2" />
+    <link rel="icon" href="data:," />
+    <title>이동 · 대중교통 알리미</title>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="logo">
+          <svg
+            viewBox="0 0 32 32"
+            width="30"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="3"
+          >
+            <path d="M6 24V12Q6 6 12 6H22M26 8V20Q26 26 20 26H10" />
+            <circle cx="6" cy="25" r="4" fill="#183d32" />
+            <circle cx="26" cy="7" r="4" fill="#183d32" />
+          </svg>
+        </div>
+        <div>
+          <h1>대중교통 알리미</h1>
+          <span id="status">G2 미리보기</span>
+        </div>
+        <button id="prefs">설정</button>
+      </header>
+      <div class="grid">
+        <section>
+          <div class="hud">
+            <canvas width="576" height="288" aria-label="안경 화면"></canvas>
+          </div>
+          <div id="controls">
+            <button data-key="back">‹ 뒤로</button
+            ><button data-key="up" aria-label="이전">↑</button
+            ><button data-key="down" aria-label="다음">↓</button
+            ><button data-key="pick" id="pick">선택</button>
+          </div>
+          <p id="notice" role="status"></p>
+        </section>
+        <section>
+          <nav id="modes"></nav>
+          <div id="list"></div>
+        </section>
+      </div>
+      <details id="settings">
+        <summary>즐겨찾기 및 위젯 설정</summary>
+        <div class="settings">
+          <h2>정류장과 노선</h2>
+          <input
+            id="filter"
+            type="search"
+            placeholder="정류장 또는 노선 검색"
+            aria-label="정류장 또는 노선 검색"
+          />
+          <div id="pins"></div>
+          <h2>자주 가는 경로</h2>
+          <div class="row">
+            <select id="from" aria-label="출발"></select
+            >→<select id="to" aria-label="도착"></select
+            ><button id="routeAdd">추가</button>
+          </div>
+          <div id="routes"></div>
+          <h2>사용자 지정 바로보기</h2>
+          <div class="row">
+            <select id="target" aria-label="바로보기 항목"></select
+            ><button id="add">추가</button>
+          </div>
+          <div id="custom"></div>
+          <label
+            ><input id="start" type="checkbox" />플러그인을 열면 바로보기
+            시작</label
+          >
+          <label
+            ><input id="alert" type="checkbox" />도착정보에서 한 정거장 전
+            알림</label
+          >
+          <h2>대시보드 위젯</h2>
+          <select id="widget" aria-label="위젯 모드와 대상"></select>
+          <p>
+            기본 카드와 확장 화면은 같은 설정을 사용합니다. 바로보기는 앞 4개
+            항목을 요약합니다. 설치용 위젯은 HTTPS 서버가 필요합니다.
+          </p>
+          <div class="widgets">
+            <pre id="card"></pre>
+            <pre id="expanded"></pre>
+          </div>
+          <h2>데이터 연결</h2>
+          <label><input type="checkbox" id="live" />실시간 서버 사용</label>
+          <p id="endpoint"></p>
+          <div id="saved" role="status"></div>
+        </div>
+      </details>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
