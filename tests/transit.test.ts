@@ -1,62 +1,115 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  axis,
-  windowFor,
-  line,
   approaching,
-  ordered,
-  locate,
+  axis,
   defaults,
-  demoTrips,
-  demo,
+  entries,
+  locate,
+  normalizeSettings,
+  ordered,
+  windowFor,
 } from '../src/transit.ts'
-import { parseGBIS, parseTrips } from '../server/providers.ts'
+import {
+  parseGBISArrivals,
+  parseSeoulArrivals,
+  parseTrips,
+} from '../server/providers.ts'
 import { widget } from '../src/widget.ts'
-test('single favorite stays centered and edge padding is reassigned', () => {
-  const l = line('dj')
-  assert.equal(windowFor(l, ['dj:15'])[7].seq, 15)
-  assert.equal(windowFor(l, ['dj:29']).length, 15)
+
+test('defaults start completely empty with no hardcoded routes', () => {
+  assert.equal(defaults.arrives.length, 0)
+  assert.equal(defaults.tracks.length, 0)
+  assert.equal(defaults.trips.length, 0)
+  assert.equal(defaults.custom.length, 0)
+  assert.deepEqual(entries(defaults), [])
+})
+
+test('single favorite stop stays centered and multi-favorite slices range', () => {
+  const stops = Array.from({ length: 29 }, (_, i) => ({
+    name: '정류장' + (i + 1),
+    seq: i + 1,
+  }))
+  assert.equal(windowFor(stops, [15])[7].seq, 15)
+  assert.equal(windowFor(stops, [29]).length, 15)
   assert.deepEqual(
-    windowFor(l, ['dj:5', 'dj:7']).map((s) => s.seq),
+    windowFor(stops, [5, 7]).map((s) => s.seq),
     [4, 5, 6, 7, 8],
   )
 })
-test('both highway directions preserve order and use one continuous segment', () => {
-  for (const id of ['gg', 'back']) {
-    const l = line(id),
-      [start, end] = l.highway!
-    const a = axis(l.stops, l.highway)
-    assert.equal(a.x(l.stops[0].seq), 0)
-    assert.ok(Math.abs(a.x(l.stops.at(-1)!.seq) - 1) < 1e-6)
-    assert.ok(a.x(end) - a.x(start) > 0.37)
-    assert.equal(
-      approaching(l, end + 1, [{ seq: start, kind: '', no: '3' }])[0].away,
-      1,
-    )
-  }
+
+test('axis maps stop sequences cleanly across [0, 1]', () => {
+  const stops = [
+    { name: 'A', seq: 1 },
+    { name: 'B', seq: 5 },
+    { name: 'C', seq: 11 },
+  ]
+  const a = axis(stops)
+  assert.equal(a.x(1), 0)
+  assert.equal(a.x(11), 1)
+  assert.ok(a.x(5) > 0.49 && a.x(5) < 0.51)
+  assert.equal(
+    approaching('5005', stops, 11, [{ seq: 5, kind: '', no: '1234' }])[0].away,
+    1,
+  )
 })
-test('arrival records are scoped to the boarding stop and do not leak', () => {
+
+test('GBIS arrival parser filters by selected routeIds and parses seats', () => {
   const d = {
     result: {
       busArrivalInfo: [
         {
           routeId: '228000175',
+          routeName: '5005',
           staOrder: 12,
           locationNo1: 2,
           predictTime1: 3,
           remainSeatCnt1: '0',
+          plateNo1: '경기78아1234',
+        },
+        {
+          routeId: '999999999',
+          routeName: '88-1',
+          staOrder: 6,
+          locationNo1: 1,
+          predictTime1: 2,
         },
       ],
     },
   }
-  const rows = parseGBIS(d, 12)
+  const rows = parseGBISArrivals(d, new Set(['228000175']))
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].line, '5005')
   assert.equal(rows[0].seat, 0)
-  assert.deepEqual(parseGBIS(d, 55), [])
   assert.equal(rows[0].min, 3)
 })
+
+test('Seoul arrival parser handles 곧 도착 and minute/stop strings', () => {
+  const d = {
+    resultList: [
+      {
+        busRouteId: '119900007',
+        rtNm: '동작01',
+        staOrd: '20',
+        arrmsg1: '곧 도착',
+        arrmsg2: '6분20초후[4번째 전]',
+        plainNo1: '서울75사8823',
+        plainNo2: '서울75사8839',
+        busType1: '1',
+        busType2: '0',
+      },
+    ],
+  }
+  const rows = parseSeoulArrivals(d, new Set(['119900007']))
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0].min, 0)
+  assert.equal(rows[0].kind, '저상')
+  assert.equal(rows[1].min, 6)
+  assert.equal(rows[1].away, 4)
+})
+
 test('arrival sorting rejects passed vehicles and keeps unknown estimates last', () => {
-  const a = { line: '1호선', kind: '일반', no: '1', seq: 3 }
+  const a = { line: '150', kind: '일반', no: '1', seq: 3 }
   assert.deepEqual(
     ordered([a, { ...a, min: 4 }, { ...a, away: -1 }, { ...a, min: 0 }]).map(
       (r) => r.min,
@@ -64,6 +117,7 @@ test('arrival sorting rejects passed vehicles and keeps unknown estimates last',
     [0, 4, undefined],
   )
 })
+
 test('GPS interpolation and off-route signal rejection', () => {
   const points = [
     { seq: 1, lat: 37, lon: 127, name: 'a' },
@@ -72,7 +126,8 @@ test('GPS interpolation and off-route signal rejection', () => {
   assert.ok(Math.abs(locate(points, 37.005, 127)! - 1.5) < 0.01)
   assert.equal(locate(points, 35, 128), undefined)
 })
-test('mixed mode trips sorted by time, transit directions and geometry retained', () => {
+
+test('trip parser sorts by time and keeps geometry', () => {
   const p = {
     info: { totalTime: 25 },
     subPath: [
@@ -98,20 +153,38 @@ test('mixed mode trips sorted by time, transit directions and geometry retained'
   assert.equal(trips[0].minutes, 20)
   assert.equal(trips[0].transfers, 1)
   assert.equal(trips[0].legs[2].stops[0].lat, 37)
-  assert.equal(trips[0].legs[2].dir, '시청')
-  assert.ok(demoTrips('벽산아파트>서울역').length === 2)
 })
-test('each dashboard mode fits nine rows', () => {
-  for (const id of [...defaults.custom, 'custom']) {
-    const cfg = { ...defaults, widget: id }
-    const w = widget(
-      cfg,
-      (id === 'custom' ? cfg.custom : [id]).map((v) => demo(v, cfg)),
-      '예시',
-    )
-    for (const text of Object.values(w)) {
-      assert.ok(text.startsWith('예시'))
-      assert.ok(text.split('\n').length <= 9)
-    }
+
+test('dashboard widget fits nine rows and handles empty settings', () => {
+  const emptyW = widget(defaults, [], '조회 07:30')
+  assert.ok(emptyW.summary.includes('즐겨찾기를 추가하세요'))
+
+  const cfg = normalizeSettings({
+    arrives: [
+      {
+        id: 'seoul:20837',
+        provider: 'seoul',
+        stationId: '119900149',
+        arsId: '20837',
+        stationName: '노량진역',
+        routes: [{ routeId: '119900007', routeName: '동작01' }],
+      },
+    ],
+    widget: 'arrive:seoul:20837',
+  })
+  const w = widget(
+    cfg,
+    [
+      {
+        rows: [
+          { line: '동작01', no: '8823', kind: '저상', seq: 20, min: 2, away: 1 },
+        ],
+      },
+    ],
+    '조회 07:30',
+  )
+  for (const text of Object.values(w)) {
+    assert.ok(text.startsWith('조회 07:30'))
+    assert.ok(text.split('\n').length <= 9)
   }
 })

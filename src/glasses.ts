@@ -93,7 +93,7 @@ export async function connect(
     if (t === E.SCROLL_BOTTOM_EVENT) input('down')
     if (t === E.CLICK_EVENT) input('pick')
   })
-  const saved = await b.getLocalStorage('preferences')
+  const saved = await b.getLocalStorage('preferences_v2')
   restore(saved)
 }
 export async function location(callback: (a: number, b: number) => void) {

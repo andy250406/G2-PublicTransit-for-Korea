@@ -17,7 +17,7 @@ if (endpoint) {
 }
 writeFileSync('.app-build.json', JSON.stringify(app))
 execFileSync(
-  'evenhub',
+  process.platform === 'win32' ? 'evenhub.cmd' : 'evenhub',
   [
     'pack',
     '.app-build.json',
@@ -27,5 +27,5 @@ execFileSync(
     '-o',
     endpoint ? 'transit-kr.ehpk' : 'transit-demo.ehpk',
   ],
-  { stdio: 'inherit' },
+  { stdio: 'inherit', shell: process.platform === 'win32' },
 )

@@ -1,24 +1,31 @@
 import {
-  lines,
-  line,
+  approaching,
   leg,
   ordered,
-  approaching,
-  anchors,
+  parseEntryId,
   short,
 } from '../src/transit.ts'
 import type {
-  Vehicle,
-  Line,
-  Point,
-  Settings,
-  Trip,
-  Result,
   Arrival,
+  ArriveFav,
   Leg,
+  PassingRoute,
+  Point,
+  Provider,
+  Result,
+  RouteSearchResult,
+  Settings,
+  StationSearchResult,
+  TrackFav,
+  Trip,
+  TripFav,
+  Vehicle,
 } from '../src/transit.ts'
+
 type Row = Record<string, any>
+
 const cache = new Map<string, { until: number; promise: Promise<any> }>()
+
 function cached<T>(
   key: string,
   ms: number,
@@ -26,7 +33,7 @@ function cached<T>(
 ): Promise<T> {
   const found = cache.get(key)
   if (found && found.until > Date.now()) return found.promise
-  if (cache.size > 150) cache.delete(cache.keys().next().value!)
+  if (cache.size > 200) cache.delete(cache.keys().next().value!)
   const promise = load().catch((e) => {
     if (cache.get(key)?.promise === promise) cache.delete(key)
     throw e
@@ -34,226 +41,521 @@ function cached<T>(
   cache.set(key, { until: Date.now() + ms, promise })
   return promise
 }
-async function json(url: string, init?: RequestInit): Promise<Row> {
-  const r = await fetch(url, { ...init, signal: AbortSignal.timeout(5000) })
-  if (!r.ok) throw Error('교통정보 응답 오류')
+
+async function fetchJson(url: string, init?: RequestInit): Promise<Row> {
+  const r = await fetch(url, { ...init, signal: AbortSignal.timeout(7000) })
+  if (!r.ok) throw Error('교통정보 응답 오류 (' + r.status + ')')
   return r.json()
 }
-function topis(path: string, l: Line) {
-  return json('https://topis.seoul.go.kr/map/busMap/' + path + '.do', {
+
+let eucKrMap: Map<string, string> | undefined
+function getEucKrMap() {
+  if (eucKrMap) return eucKrMap
+  eucKrMap = new Map()
+  const dec = new TextDecoder('euc-kr')
+  const pair = new Uint8Array(2)
+  for (let lead = 0xb0; lead <= 0xc8; lead++) {
+    for (let trail = 0xa1; trail <= 0xfe; trail++) {
+      pair[0] = lead
+      pair[1] = trail
+      const ch = dec.decode(pair)
+      if (ch && ch !== '\uFFFD') {
+        eucKrMap.set(
+          ch,
+          '%' +
+            lead.toString(16).toUpperCase() +
+            '%' +
+            trail.toString(16).toUpperCase(),
+        )
+      }
+    }
+  }
+  return eucKrMap
+}
+
+function encodeEucKrForm(params: Record<string, string>) {
+  const map = getEucKrMap()
+  return Object.entries(params)
+    .map(([k, v]) => {
+      let enc = ''
+      for (const ch of v) {
+        const code = ch.charCodeAt(0)
+        if (
+          (code >= 0x30 && code <= 0x39) ||
+          (code >= 0x41 && code <= 0x5a) ||
+          (code >= 0x61 && code <= 0x7a) ||
+          ch === '-' ||
+          ch === '_' ||
+          ch === '.'
+        ) {
+          enc += ch
+        } else if (map.has(ch)) {
+          enc += map.get(ch)!
+        } else {
+          enc += encodeURIComponent(ch)
+        }
+      }
+      return encodeURIComponent(k) + '=' + enc
+    })
+    .join('&')
+}
+
+function seoulBus(path: string, params: Record<string, string>, eucKr = false) {
+  return fetchJson('http://m.bus.go.kr/mBus/bus/' + path, {
     method: 'POST',
-    headers: { Referer: 'https://topis.seoul.go.kr/map/openBusMap.do' },
-    body: new URLSearchParams({
-      routId: l.id === 'dj' ? '120900001' : '228000175',
-      ...(path === 'getBusPosition' ? { url: '/getBusPosByRtid' } : {}),
-    }),
+    headers: {
+      'User-Agent': 'Mozilla/5.0',
+      Referer: 'http://m.bus.go.kr/',
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: eucKr ? encodeEucKrForm(params) : new URLSearchParams(params),
   })
 }
-function gbis(cmd: string, args: Record<string, string>) {
-  return json(
-    'https://www.gbis.go.kr/gbis2014/schBusAPI.action?' +
-      new URLSearchParams({ cmd, ...args }),
-    {
-      headers: {
-        Referer: 'https://www.gbis.go.kr/gbis2014/schBus.action?tabCode=route',
-      },
+
+function topis(path: string, params: Record<string, string>) {
+  return fetchJson('https://topis.seoul.go.kr/map/busMap/' + path + '.do', {
+    method: 'POST',
+    headers: {
+      'User-Agent': 'Mozilla/5.0',
+      Referer: 'https://topis.seoul.go.kr/map/openBusMap.do',
     },
-  )
+    body: new URLSearchParams(params),
+  })
 }
-export async function catalogue() {
-  await Promise.allSettled(
-    ['gg', 'back', 'dj'].map((id) =>
-      cached('stops' + id, 86400000, async () => {
-        const l = line(id),
-          r = await topis('selectBusLineStnList', l)
-        const stops: Point[] = r.rows
-          .map((s: Row) => ({
-            name: String(s.stnName || s.name || ''),
-            seq: +s.stationOrd,
-            station: l.stops.find((p) => p.seq === +s.stationOrd)?.station,
-          }))
-          .filter(
-            (s: Point) =>
-              s.name &&
-              !s.name.includes('미정차') &&
-              s.seq > 0 &&
-              (id === 'dj'
-                ? s.seq <= 29
-                : id === 'gg'
-                  ? s.seq <= 53
-                  : s.seq > 53),
-          )
-          .sort((a: Point, b: Point) => a.seq - b.seq)
-        if (stops.length > 10)
-          l.stops = stops.map((s) => ({
-            ...s,
-            name: s.station ? (s.seq === 12 ? '역북초' : '숭례문') : s.name,
-          }))
-      }),
-    ),
-  )
-  return lines
+
+function gbis(params: Record<string, string>) {
+  return fetchJson('https://www.gbis.go.kr/gbis2014/schBusAPI.action', {
+    method: 'POST',
+    headers: {
+      'User-Agent': 'Mozilla/5.0',
+      Referer: 'https://www.gbis.go.kr/gbis2014/schBus.action?tabCode=route',
+      'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+    },
+    body: new URLSearchParams(params),
+  })
 }
-function kind(v: Row) {
-  return +v.lowPlate === 2 || +v.vehType === 4
-    ? '2층'
-    : +v.lowPlate === 1
-      ? '저상'
-      : ''
+
+const num = (v: unknown) => (/^\d+$/.test(String(v).trim()) ? Number(v) : undefined)
+
+function busKind(v: Row) {
+  if (+v.lowPlate === 2 || +v.vehType === 4 || +v.plateType === 4) return '2층'
+  if (+v.lowPlate === 1 || +v.busType === 1) return '저상'
+  if (+v.busType === 2) return '굴절'
+  return ''
 }
-const num = (v: unknown) => (/^\d+$/.test(String(v)) ? Number(v) : undefined)
-export function parseGBIS(data: Row, seq: number): Arrival[] {
-  const r = data.result?.busArrivalInfo?.find(
-    (v: Row) => String(v.routeId) === '228000175' && +v.staOrder === seq,
-  )
-  if (!r) return []
-  return [1, 2].flatMap((i) => {
-    const min = num(r['predictTime' + i]),
-      away = num(r['locationNo' + i])
-    if (min == null && away == null) return []
-    return [
-      {
-        line: '5005',
+
+function parseSeoulArrMsg(msg: string, traTimeSec?: string): {
+  min?: number
+  away?: number
+  statusText?: string
+} {
+  const s = String(msg || '').trim()
+  if (!s) return {}
+  if (s.includes('곧 도착')) return { min: 0, away: 1, statusText: '곧 도착' }
+  const awayMatch = s.match(/\[(\d+)번째\s*전\]/)
+  const away = awayMatch ? Number(awayMatch[1]) : undefined
+  const minMatch = s.match(/(\d+)분/)
+  let min = minMatch ? Number(minMatch[1]) : undefined
+  const sec = num(traTimeSec)
+  if (min == null && sec != null && sec > 0) min = Math.max(1, Math.ceil(sec / 60))
+  return {
+    min,
+    away,
+    statusText: min == null ? s.replace(/\[.*?\]/g, '').trim() : undefined,
+  }
+}
+
+export function parseGBISArrivals(data: Row, filterRouteIds?: Set<string>): Arrival[] {
+  const list: Row[] = data.result?.busArrivalInfo || []
+  const out: Arrival[] = []
+  for (const r of list) {
+    const rid = String(r.routeId || '')
+    if (filterRouteIds?.size && !filterRouteIds.has(rid)) continue
+    const lineName = String(r.routeName || rid)
+    const staOrd = num(r.staOrder) ?? 0
+    const dir = String(r.routeDestName || '')
+    let added = false
+    for (const i of [1, 2]) {
+      const min = num(r['predictTime' + i])
+      const away = num(r['locationNo' + i])
+      if (min == null && away == null) continue
+      added = true
+      out.push({
+        line: lineName,
+        routeId: rid,
         min,
         away,
-        seq: seq - (away || 0),
+        seq: Math.max(0, staOrd - (away || 0)),
         no: String(r['plateNo' + i] || '').slice(-4),
         seat: num(r['remainSeatCnt' + i]),
-        kind: kind({
+        kind: busKind({
           lowPlate: r['lowPlate' + i],
-          vehType: r['plateType' + i],
+          plateType: r['plateType' + i],
         }),
-      },
-    ]
-  })
-}
-function subway(api: string, name: string) {
-  if (!process.env.SUBWAY_KEY) throw Error('지하철 API 키 필요')
-  return json(
-    'https://swopenapi.seoul.go.kr/api/subway/' +
-      encodeURIComponent(process.env.SUBWAY_KEY) +
-      '/json/' +
-      api +
-      '/0/100/' +
-      encodeURIComponent(name),
-  )
-}
-const normalize = (s: string) => s.replace(/\(.*\)/g, '').replace(/역$/, '')
-async function vehicles(l: Line): Promise<Vehicle[]> {
-  return cached('vehicles' + l.id, 4800, async () => {
-    if (l.rail) {
-      const r = await subway('realtimePosition', l.name)
-      if (!r.realtimePositionList) throw Error('열차 위치 조회 실패')
-      return r.realtimePositionList.flatMap((v: Row) => {
-        const s = l.stops.find(
-          (s) => normalize(s.name) === normalize(v.statnNm),
-        )
-        return s && +v.updnLine === (l.id === 'one' ? 0 : 1)
-          ? [
-              {
-                seq: s.seq,
-                no: v.trainNo,
-                kind: +v.directAt ? '급행' : '일반',
-                observed: v.recptnDt,
-              },
-            ]
-          : []
+        direction: dir,
       })
     }
-    const [data, types] = await Promise.all([
-      topis('getBusPosition', l),
-      l.id === 'dj'
-        ? null
-        : gbis('searchRouteJson', { routeId: '228000175' }).catch(() => null),
-    ])
-    if (!Array.isArray(data.rows)) throw Error('차량 정보 없음')
-    return data.rows.flatMap((r: Row) => {
-      const seq = +(r.sectOrd || r.lastStnOrd)
-      if (seq <= 0 || !seq || seq > (l.id === 'dj' ? 29 : 85)) return []
-      const v = types?.result?.realTime?.list?.find(
-        (v: Row) => v.vehId && String(v.vehId) === String(r.vehId),
+    if (!added && filterRouteIds?.size) {
+      out.push({
+        line: lineName,
+        routeId: rid,
+        no: '',
+        kind: '',
+        seq: staOrd,
+        statusText: r.drvEnd === 'Y' ? '운행종료' : '도착정보없음',
+        direction: dir,
+      })
+    }
+  }
+  return out
+}
+
+export function parseSeoulArrivals(data: Row, filterRouteIds?: Set<string>): Arrival[] {
+  const list: Row[] = data.resultList || []
+  const out: Arrival[] = []
+  for (const r of list) {
+    const rid = String(r.busRouteId || '')
+    if (filterRouteIds?.size && !filterRouteIds.has(rid)) continue
+    const lineName = String(r.rtNm || rid)
+    const staOrd = num(r.staOrd) ?? 0
+    const dir = String(r.adirection || '')
+    let added = false
+    for (const i of [1, 2]) {
+      const msg = String(r['arrmsg' + i] || '').trim()
+      if (!msg || msg === '운행종료' || msg === '출발대기') {
+        if (i === 1 && msg && filterRouteIds?.size) {
+          added = true
+          out.push({
+            line: lineName,
+            routeId: rid,
+            no: '',
+            kind: '',
+            seq: staOrd,
+            statusText: msg,
+            direction: dir,
+          })
+        }
+        continue
+      }
+      const parsed = parseSeoulArrMsg(msg, r['traTime' + i])
+      if (parsed.min == null && parsed.away == null && !parsed.statusText) continue
+      added = true
+      out.push({
+        line: lineName,
+        routeId: rid,
+        min: parsed.min,
+        away: parsed.away,
+        statusText: parsed.statusText,
+        seq: num(r['sectOrd' + i]) ?? Math.max(0, staOrd - (parsed.away || 0)),
+        no: String(r['plainNo' + i] || '').slice(-4),
+        kind: busKind({ busType: r['busType' + i] }),
+        direction: dir,
+      })
+    }
+    if (!added && filterRouteIds?.size) {
+      out.push({
+        line: lineName,
+        routeId: rid,
+        no: '',
+        kind: '',
+        seq: staOrd,
+        statusText: '도착정보없음',
+        direction: dir,
+      })
+    }
+  }
+  return out
+}
+
+export async function searchStations(query: string): Promise<StationSearchResult[]> {
+  const q = query.trim()
+  if (!q) return []
+  return cached('searchStn:' + q, 30000, async () => {
+    const isArs = /^\d{4,6}$/.test(q)
+    const tasks: Promise<StationSearchResult[]>[] = []
+
+    // 1. Seoul bus stops
+    if (isArs) {
+      tasks.push(
+        seoulBus('getStationByUid.bms', { arsId: q })
+          .then((d) => {
+            const first = (d.resultList || [])[0]
+            if (!first) return []
+            return [
+              {
+                provider: 'seoul' as const,
+                stationId: String(first.stId || q),
+                arsId: String(first.arsId || q),
+                name: String(first.stNm || ''),
+                direction: String(first.nxtStn || first.adirection || ''),
+                region: '서울',
+                lon: Number(first.gpsX) || undefined,
+                lat: Number(first.gpsY) || undefined,
+              },
+            ]
+          })
+          .catch(() => []),
       )
-      const stamp = String(r.dataTm || '')
-      return [
-        {
-          seq,
-          no: String(r.plainNo || '').slice(-4),
-          kind: v ? kind(v) : +r.busType === 1 ? '저상' : '',
-          observed: stamp.slice(8, 10) + ':' + stamp.slice(10, 12),
-        },
-      ]
+    } else {
+      tasks.push(
+        seoulBus('getStationByName.bms', { stSrch: q }, true)
+          .then((d) =>
+            (d.resultList || [])
+              .filter((r: Row) => r.arsId && String(r.arsId) !== '0')
+              .slice(0, 20)
+              .map((r: Row) => ({
+                provider: 'seoul' as const,
+                stationId: String(r.stId || ''),
+                arsId: String(r.arsId || ''),
+                name: String(r.stNm || ''),
+                region: '서울',
+                lon: Number(r.tmX) || undefined,
+                lat: Number(r.tmY) || undefined,
+              })),
+          )
+          .catch(() => []),
+      )
+    }
+
+    // 2. Gyeonggi bus stops
+    tasks.push(
+      gbis({
+        cmd: 'searchAllJson',
+        searchKeyword: q,
+        pageOfRoute: '1',
+        pageOfBus: '1',
+        pageOfSubway: '1',
+        pageOfPOI: '1',
+      })
+        .then((d) =>
+          (d.result?.busStation?.list || []).slice(0, 20).map((r: Row) => ({
+            provider: 'gyeonggi' as const,
+            stationId: String(r.stationId || ''),
+            arsId: String(r.mobileNo || r.stationNo || '').trim(),
+            name: String(r.stationNm || ''),
+            region: String(r.regionName || r.gnm || '경기'),
+            direction: String(r.centerYn === 'Y' ? '중앙차로' : ''),
+          })),
+        )
+        .catch(() => []),
+    )
+
+    const results = (await Promise.all(tasks)).flat()
+    const seen = new Set<string>()
+    return results.filter((s) => {
+      const k = s.provider + ':' + (s.arsId || s.stationId)
+      if (!s.name || seen.has(k)) return false
+      seen.add(k)
+      return true
     })
   })
 }
-async function arrivals(l: Line, s: Point): Promise<Arrival[]> {
-  if (l.rail) {
-    const d = await subway(
-      'realtimeStationArrival',
-      s.name === '서울역' ? s.name : normalize(s.name),
-    )
-    if (!d.realtimeArrivalList) throw Error('열차 도착정보 없음')
-    return d.realtimeArrivalList
-      .filter(
-        (v: Row) =>
-          String(v.subwayId) === l.rail &&
-          v.updnLine === (l.id === 'one' ? '상행' : '하행') &&
-          +v.arvlCd !== 2,
-      )
-      .map((v: Row) => ({
-        line: l.name,
-        kind: v.btrainSttus + ' ' + v.bstatnNm + '행',
-        no: v.btrainNo,
-        seq: s.seq,
-        min:
-          +v.barvlDt > 0
-            ? Math.ceil(+v.barvlDt / 60)
-            : +v.arvlCd === 1
-              ? 0
-              : undefined,
-        away: num(String(v.arvlMsg2).match(/(\d+)번째/)?.[1]),
-      }))
-  }
-  if (s.station) {
-    const records = await gbis('searchBusStationJson', { stationId: s.station })
-      .then((r) => parseGBIS(r, s.seq))
-      .catch(() => [])
-    if (records.length) return records
-  }
-  return approaching(l, s.seq, await vehicles(l))
-}
-function odsay(method: string, params: Record<string, string>) {
-  const key = process.env.ODSAY_KEY
-  if (!key) throw Error('경로 API 키 필요')
-  return json(
-    'https://api.odsay.com/v1/api/' +
-      method +
-      '?' +
-      new URLSearchParams({ ...params, apiKey: key }),
-  )
-}
-async function coordinates(name: string) {
-  return cached('coord' + name, 86400000, async () => {
-    const list =
-      (
-        await odsay('searchStation', {
-          stationName: name === '역북초' ? '역북초.벽산블루밍' : name,
+
+export async function stationPassingRoutes(
+  provider: Provider,
+  stationId: string,
+  arsId: string,
+): Promise<PassingRoute[]> {
+  return cached('stnRoutes:' + provider + ':' + (arsId || stationId), 15000, async () => {
+    if (provider === 'seoul') {
+      const d = await seoulBus('getStationByUid.bms', { arsId: arsId || stationId })
+      const list: Row[] = d.resultList || []
+      const seen = new Set<string>()
+      return list
+        .filter((r) => {
+          const rid = String(r.busRouteId || '')
+          if (!rid || seen.has(rid)) return false
+          seen.add(rid)
+          return true
         })
-      ).result?.station ?? []
-    const matches = list.filter(
-      (s: Row) =>
-        s.x &&
-        s.y &&
-        s.stationName?.startsWith(name) &&
-        +s.x > 126 &&
-        +s.x < 128 &&
-        +s.y > 36.8 &&
-        +s.y < 38.4,
-    )
-    if (!matches.length) throw Error('정류장 좌표 없음')
-    const s = matches[0]
-    return [String(s.x), String(s.y)]
+        .map((r) => ({
+          provider: 'seoul' as const,
+          routeId: String(r.busRouteId),
+          routeName: String(r.rtNm || ''),
+          direction: String(r.adirection || ''),
+          staOrder: num(r.staOrd),
+          arrmsg: String(r.arrmsg1 || ''),
+        }))
+    }
+    const d = await gbis({ cmd: 'searchBusStationJson', stationId })
+    const list: Row[] = d.result?.busArrivalInfo || []
+    const seen = new Set<string>()
+    return list
+      .filter((r) => {
+        const rid = String(r.routeId || '')
+        if (!rid || seen.has(rid)) return false
+        seen.add(rid)
+        return true
+      })
+      .map((r) => ({
+        provider: 'gyeonggi' as const,
+        routeId: String(r.routeId),
+        routeName: String(r.routeName || ''),
+        direction: String(r.routeDestName || ''),
+        staOrder: num(r.staOrder),
+        arrmsg: num(r.predictTime1) != null ? r.predictTime1 + '분 후' : '',
+      }))
   })
 }
+
+export async function searchRoutes(query: string): Promise<RouteSearchResult[]> {
+  const q = query.trim()
+  if (!q) return []
+  return cached('searchRoute:' + q, 30000, async () => {
+    const [seoul, gyeonggi] = await Promise.all([
+      seoulBus('getBusRouteList.bms', { strSrch: q }, true)
+        .then((d) =>
+          (d.resultList || []).slice(0, 20).map((r: Row) => ({
+            provider: 'seoul' as const,
+            routeId: String(r.busRouteId || ''),
+            routeName: String(r.busRouteNm || ''),
+            region: '서울',
+            startName: String(r.stStationNm || ''),
+            endName: String(r.edStationNm || ''),
+          })),
+        )
+        .catch(() => []),
+      gbis({
+        cmd: 'searchAllJson',
+        searchKeyword: q,
+        pageOfRoute: '1',
+        pageOfBus: '1',
+        pageOfSubway: '1',
+        pageOfPOI: '1',
+      })
+        .then((d) =>
+          (d.result?.busRoute?.list || []).slice(0, 20).map((r: Row) => ({
+            provider: 'gyeonggi' as const,
+            routeId: String(r.routeId || ''),
+            routeName: String(r.routeNm || ''),
+            region: String(r.regionName || '경기'),
+            startName: String(r.startStationName || ''),
+            endName: String(r.endStationName || ''),
+          })),
+        )
+        .catch(() => []),
+    ])
+    const seen = new Set<string>()
+    return [...seoul, ...gyeonggi].filter((r) => {
+      const k = r.provider + ':' + r.routeId
+      if (!r.routeId || !r.routeName || seen.has(k)) return false
+      seen.add(k)
+      return true
+    })
+  })
+}
+
+export async function routeStops(
+  provider: Provider,
+  routeId: string,
+): Promise<{ stops: Point[]; turnSeq?: number }> {
+  return cached('routeStops:' + provider + ':' + routeId, 3600000, async () => {
+    if (provider === 'seoul') {
+      const r = await topis('selectBusLineStnList', { routId: routeId })
+      const stops: Point[] = (r.rows || [])
+        .map((s: Row) => {
+          const name = String(s.stnName || s.name || '')
+          return {
+            name,
+            seq: Number(s.stationOrd || 0),
+            arsId: String(s.arsId || ''),
+            isPass: name.includes('미정차'),
+          }
+        })
+        .filter((s: Point) => s.name && s.seq > 0)
+        .sort((a: Point, b: Point) => a.seq - b.seq)
+      return { stops }
+    }
+    const d = await gbis({ cmd: 'searchRouteJson', routeId })
+    const gg = d.result?.gg || {}
+    const up: Row[] = gg.up?.list || []
+    const down: Row[] = gg.down?.list || []
+    const all = [...up, ...down]
+    const stops: Point[] = all
+      .map((s: Row, idx: number) => ({
+        name: String(s.stationNm || ''),
+        seq: Number(s.estiSeq || idx + 1),
+        arsId: String(s.stationNo || '').trim(),
+        stationId: String(s.stationId || ''),
+        isPass: String(s.stationNm || '').includes('미정차'),
+      }))
+      .filter((s: Point) => s.name && s.seq > 0)
+      .sort((a: Point, b: Point) => a.seq - b.seq)
+    const turnSeq = num(gg.route?.turnSeq) ?? up.length
+    return { stops, turnSeq }
+  })
+}
+
+async function trackLive(fav: TrackFav): Promise<Result> {
+  const { stops } = await routeStops(fav.provider, fav.routeId)
+  if (fav.provider === 'seoul') {
+    const cars = await cached('pos:seoul:' + fav.routeId, 4800, async () => {
+      const d = await topis('getBusPosition', {
+        url: '/getBusPosByRtid',
+        routId: fav.routeId,
+      })
+      return (d.rows || [])
+        .map((r: Row): Vehicle | null => {
+          const seq = Number(r.sectOrd || r.lastStnOrd || 0)
+          if (seq <= 0) return null
+          const stamp = String(r.dataTm || '')
+          return {
+            seq,
+            no: String(r.plainNo || '').slice(-4),
+            kind: busKind({ busType: r.busType }),
+            observed:
+              stamp.length >= 12
+                ? stamp.slice(8, 10) + ':' + stamp.slice(10, 12)
+                : undefined,
+          }
+        })
+        .filter((v: Vehicle | null): v is Vehicle => Boolean(v))
+    })
+    return { stops, cars }
+  }
+  const cars = await cached('pos:gyeonggi:' + fav.routeId, 4800, async () => {
+    const d = await gbis({ cmd: 'searchRouteJson', routeId: fav.routeId })
+    const list: Row[] = d.result?.realTime?.list || []
+    const seqByStn = new Map<string, number>()
+    for (const s of stops) {
+      if (s.stationId && !seqByStn.has(s.stationId)) seqByStn.set(s.stationId, s.seq)
+    }
+    return list
+      .map((r: Row): Vehicle | null => {
+        const pos = Array.isArray(r.busPosition) ? r.busPosition[0] : r.busPosition
+        const seq =
+          num(pos) ??
+          seqByStn.get(String(r.fromStationId || '')) ??
+          seqByStn.get(String(r.toStationId || '')) ??
+          0
+        if (seq <= 0) return null
+        const plate = Array.isArray(r.busNo) ? r.busNo[0] : r.busNo
+        return {
+          seq,
+          no: String(plate || '').slice(-4),
+          kind: busKind(r),
+          seat: num(r.seat),
+        }
+      })
+      .filter((v: Vehicle | null): v is Vehicle => Boolean(v))
+  })
+  return { stops, cars }
+}
+
+async function arriveLive(fav: ArriveFav): Promise<Result> {
+  const filter = new Set(fav.routes.map((r) => r.routeId))
+  if (fav.provider === 'seoul') {
+    const d = await cached('arr:seoul:' + fav.arsId, 4800, () =>
+      seoulBus('getStationByUid.bms', { arsId: fav.arsId }),
+    )
+    return { rows: ordered(parseSeoulArrivals(d, filter)) }
+  }
+  const d = await cached('arr:gyeonggi:' + fav.stationId, 4800, () =>
+    gbis({ cmd: 'searchBusStationJson', stationId: fav.stationId }),
+  )
+  return { rows: ordered(parseGBISArrivals(d, filter)) }
+}
+
 export function parseTrips(r: Row): Trip[] {
   if (!Array.isArray(r.result?.path)) throw Error('경로 조회 실패')
   return r.result.path
@@ -273,9 +575,9 @@ export function parseTrips(r: Row): Trip[] {
             s.way,
           )
           if (s.passStopList?.stations?.length > 1)
-            out.stops = s.passStopList.stations.map((q: Row, i: number) => ({
+            out.stops = s.passStopList.stations.map((q: Row, idx: number) => ({
               name: q.stationName,
-              seq: i + 1,
+              seq: idx + 1,
               lon: +q.x,
               lat: +q.y,
             }))
@@ -294,30 +596,95 @@ export function parseTrips(r: Row): Trip[] {
     .filter((t: Trip) => t.legs.length)
     .sort((a: Trip, b: Trip) => a.minutes - b.minutes)
 }
-export async function live(id: string, cfg: Settings): Promise<Result> {
-  const [mode, key] = id.split(':')
-  if (mode === 'track') return { cars: await vehicles(line(key)) }
-  if (mode === 'trip') {
-    const [a, b] = key.split('>')
-    const [[SX, SY], [EX, EY]] = await Promise.all([
-      coordinates(a),
-      coordinates(b),
+
+async function tripLive(fav: TripFav): Promise<Result> {
+  // Keyless direct bus route matching between departure & arrival stops
+  if (
+    fav.from.provider &&
+    fav.to.provider &&
+    fav.from.provider === fav.to.provider
+  ) {
+    const provider = fav.from.provider
+    const [fromRoutes, toRoutes] = await Promise.all([
+      stationPassingRoutes(
+        provider,
+        fav.from.stationId || '',
+        fav.from.arsId || '',
+      ).catch(() => []),
+      stationPassingRoutes(
+        provider,
+        fav.to.stationId || '',
+        fav.to.arsId || '',
+      ).catch(() => []),
     ])
-    const trips = await cached('path' + key, 60000, async () =>
-      parseTrips(await odsay('searchPubTransPathT', { SX, SY, EX, EY })),
-    )
-    return { trips }
+    const toMap = new Map(toRoutes.map((r) => [r.routeId, r]))
+    const direct = fromRoutes.filter((r) => {
+      const m = toMap.get(r.routeId)
+      return m && (r.staOrder == null || m.staOrder == null || r.staOrder < m.staOrder)
+    })
+    if (direct.length) {
+      const trips: Trip[] = await Promise.all(
+        direct.slice(0, 5).map(async (r) => {
+          const dest = toMap.get(r.routeId)!
+          const { stops } = await routeStops(provider, r.routeId).catch(() => ({
+            stops: [] as Point[],
+          }))
+          const lo = r.staOrder ?? 1
+          const hi = dest.staOrder ?? stops.length
+          const seg = stops.filter((s) => !s.isPass && s.seq >= lo && s.seq <= hi)
+          const usedStops =
+            seg.length >= 2
+              ? seg
+              : [
+                  { name: fav.from.name, seq: 1 },
+                  { name: fav.to.name, seq: 2 },
+                ]
+          const minutes = Math.max(4, (usedStops.length - 1) * 2)
+          return {
+            minutes,
+            transfers: 0,
+            legs: [
+              {
+                label: r.routeName,
+                dir: r.direction,
+                stops: usedStops,
+                minutes,
+              },
+            ],
+          }
+        }),
+      )
+      return { trips: trips.sort((a, b) => a.minutes - b.minutes) }
+    }
   }
-  const tasks = lines.flatMap((l) =>
-    anchors(l, cfg.pins)
-      .filter((s) => s.name === key)
-      .map((s) => cached('arr' + l.id + s.seq, 4800, () => arrivals(l, s))),
-  )
-  const results = await Promise.allSettled(tasks)
-  const ok = results.filter((r) => r.status === 'fulfilled')
-  if (!ok.length) throw Error(short(key) + ' 조회 실패')
   return {
-    rows: ordered(ok.flatMap((r) => r.value)),
-    warning: ok.length < tasks.length ? '일부 노선 조회 실패' : undefined,
+    trips: [],
+    warning:
+      short(fav.from.name, 8) +
+      '→' +
+      short(fav.to.name, 8) +
+      ' 직통 버스 없음',
   }
 }
+
+export async function live(id: string, cfg: Settings): Promise<Result> {
+  const [mode, key] = parseEntryId(id)
+  if (mode === 'arrive') {
+    const fav = cfg.arrives.find((a) => a.id === key)
+    if (!fav) throw Error('즐겨찾기 정류장 없음')
+    return arriveLive(fav)
+  }
+  if (mode === 'track') {
+    const fav = cfg.tracks.find((t) => t.id === key)
+    if (!fav) throw Error('즐겨찾기 노선 없음')
+    return trackLive(fav)
+  }
+  if (mode === 'trip') {
+    const fav = cfg.trips.find((t) => t.id === key)
+    if (!fav) throw Error('즐겨찾기 경로 없음')
+    return tripLive(fav)
+  }
+  return { warning: '지원하지 않는 항목' }
+}
+
+export { approaching }

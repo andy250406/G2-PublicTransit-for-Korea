@@ -1,14 +1,15 @@
 import {
-  line,
-  windowFor,
-  anchors,
   axis,
+  defaultFonts,
   eta,
+  parseEntryId,
   short,
   stopName,
   title,
+  windowFor,
 } from './transit.ts'
-import type { Point, Settings, Vehicle, Result, Trip } from './transit.ts'
+import type { Point, Result, Settings, Trip, Vehicle } from './transit.ts'
+
 export type Screen = {
   id: string
   cfg: Settings
@@ -22,15 +23,20 @@ export type Screen = {
   guide?: { trip: Trip; index: number; seq: number; gps: boolean }
   hint: string
 }
+
 export function draw(canvas: HTMLCanvasElement, s: Screen) {
   const c = canvas.getContext('2d')!
   const { id, cfg, data: r, guide: g } = s
-  const [mode, key] = id.split(':')
+  const [mode, key] = parseEntryId(id)
+  const f = { ...defaultFonts, ...cfg.fonts }
+
   c.fillStyle = 'black'
   c.fillRect(0, 0, 576, 288)
+
   function ink(level = 1) {
     c.fillStyle = c.strokeStyle = 'rgb(0,' + Math.round(255 * level) + ',0)'
   }
+
   function text(
     value: string,
     x: number,
@@ -45,15 +51,17 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
     c.font =
       (bold ? '700 ' : '500 ') +
       size +
-      'px "Noto Sans CJK KR", "Apple SD Gothic Neo",sans-serif'
+      'px "Noto Sans CJK KR", "Apple SD Gothic Neo", sans-serif'
     c.textBaseline = 'middle'
     c.textAlign = align
     c.fillText(value, x, y, max)
   }
+
   function bar(x: number, end: number, y: number, w = 2, b = 0.55) {
     ink(b)
     c.fillRect(x, y - w / 2, end - x, w)
   }
+
   function circle(x: number, y: number, rad: number, fill: boolean) {
     c.beginPath()
     c.arc(x, y, rad, 0, Math.PI * 2)
@@ -63,38 +71,40 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
     c.lineWidth = 2
     fill ? c.fill() : c.stroke()
   }
+
   function route(
     stops: Point[],
     favorites: Point[],
     cars: Vehicle[],
-    road?: [number, number],
     current?: number,
   ) {
     if (!stops.length) return
-    const { x, road: range } = axis(stops, road)
+    const { x } = axis(stops)
     const X = (seq: number) => 24 + 528 * x(seq)
     const y = 119
     bar(24, 552, y, 3, 0.65)
-    if (range) {
-      const [a, b] = range.map((n) => 24 + 528 * n)
-      bar(a, b, y, 8, 0.58)
-      bar(a, b, y, 3, 0)
-      text('경부고속도로', (a + b) / 2, 94, 16, 'center', b - a, 0.83)
-    }
+
     const labels =
-      favorites.length > 3 ? [favorites[0], favorites.at(-1)!] : favorites
+      favorites.length > 3
+        ? [favorites[0], favorites.at(-1)!]
+        : favorites.length
+          ? favorites
+          : [stops[0], stops.at(-1)!].filter(Boolean)
+
     let previous = -100
     for (const p of stops) {
       const at = X(p.seq)
       if (favorites.includes(p)) {
-        text('★', at, y - 1, 25, 'center', 26)
+        text('★', at, y - 1, Math.max(20, f.trackLabel + 6), 'center', 28)
       } else if (
         at - previous >= 15 &&
-        favorites.every((f) => Math.abs(at - X(f.seq)) > 14)
-      )
+        favorites.every((fav) => Math.abs(at - X(fav.seq)) > 14)
+      ) {
         circle(at, y, 4, false)
+      }
       previous = at
     }
+
     labels.forEach((p, i) => {
       const gap = Math.min(
         ...labels
@@ -106,13 +116,14 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
         short(p.name),
         xx,
         gap < 160 && i % 2 ? 88 : 65,
-        18,
+        f.trackLabel,
         'center',
         168,
         1,
         true,
       )
     })
+
     const places: number[] = []
     for (const v of cars) {
       const at = X(v.seq)
@@ -121,38 +132,32 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
       const z = Math.max(8, at - j * 12)
       circle(z, y, 8, true)
       places.push(z)
-      if (!range || z < 24 + 528 * range[0] || z > 24 + 528 * range[1]) {
-        if (!places.slice(0, -1).some((p) => Math.abs(p - z) < 54))
-          text(
-            v.no.slice(-4),
-            Math.min(545, Math.max(31, z)),
-            148,
-            16,
-            'center',
-            52,
-          )
+      if (!places.slice(0, -1).some((p) => Math.abs(p - z) < 54)) {
+        text(
+          v.no.slice(-4),
+          Math.min(545, Math.max(31, z)),
+          148,
+          Math.max(13, f.trackLabel - 2),
+          'center',
+          56,
+        )
       }
     }
+
     if (current != null) {
       const cx = X(current)
       text('▼', cx, 96, 20, 'center')
       text('◆', cx, y, 26, 'center')
     }
   }
+
   const header = s.heading
   const age = s.age < 0 ? '--' : Math.min(999, s.age) + ''
-  text(header, 13, 17, 20, 'left', 225, 1, true)
-  text(s.clock, 288, 17, 19, 'center')
-  text(
-    (cfg.live ? '' : '예시  ') + '↻ ' + age + 'sec',
-    562,
-    17,
-    18,
-    'right',
-    155,
-    0.93,
-  )
+  text(header, 13, 17, f.header, 'left', 225, 1, true)
+  text(s.clock, 288, 17, Math.max(14, f.header - 1), 'center')
+  text('↻ ' + age + 'sec', 562, 17, Math.max(13, f.header - 2), 'right', 155, 0.93)
   bar(12, 564, 36, 1, 0.45)
+
   if (s.menu) {
     const start = Math.floor(s.choice / 5) * 5
     s.menu.slice(start, start + 5).forEach((v, i) => {
@@ -161,7 +166,7 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
         (active ? '▶    ' : '      ') + v,
         17,
         61 + i * 43,
-        22,
+        f.menuItem,
         'left',
         530,
         active ? 1 : 0.66,
@@ -169,14 +174,10 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
       )
     })
   } else if (g) {
-    const l = g.trip.legs[g.index],
-      a = l.stops,
-      b = a.at(-1)!
-    const road =
-      l.label === '5005' && a[0].seq <= 30 && b.seq >= 44
-        ? ([31, 43] as [number, number])
-        : undefined
-    route(a, [a[0], b], [], road, g.seq)
+    const l = g.trip.legs[g.index]
+    const a = l.stops
+    const b = a.at(-1)!
+    route(a, [a[0], b], [], g.seq)
     const left = a.filter((p) => p.seq > g.seq).length
     text(
       l.label +
@@ -188,15 +189,15 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
         g.trip.legs.length,
       17,
       185,
-      20,
+      f.tripSub + 2,
       'left',
       305,
     )
     text(
-      '현재  ' + short(a.findLast((p) => p.seq <= g.seq)!.name),
+      '현재  ' + short(a.findLast((p) => p.seq <= g.seq)?.name || a[0].name),
       558,
       185,
-      18,
+      f.tripSub,
       'right',
       217,
     )
@@ -210,7 +211,7 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
             : '목적지  ') + short(b.name),
       17,
       226,
-      25,
+      f.tripMain + 2,
       'left',
       339,
       1,
@@ -220,59 +221,76 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
       (g.gps ? 'GPS · ' : '수동 · ') + left + '곳 남음',
       558,
       226,
-      19,
+      f.tripSub + 1,
       'right',
       210,
     )
   } else if (mode === 'track' && r.cars) {
-    const l = line(key),
-      stops = windowFor(l, cfg.pins),
-      fav = anchors(l, cfg.pins)
-    const cars = r.cars
-      .filter((v) => v.seq >= stops[0].seq && v.seq <= stops.at(-1)!.seq)
-      .sort((a, b) => a.seq - b.seq)
-    route(stops, fav, cars, l.highway)
+    const favTrack = cfg.tracks.find((t) => t.id === key)
+    const allStops = r.stops || []
+    const focusSeqs = favTrack?.focusStops.map((p) => p.seq) || []
+    const stops = windowFor(allStops, focusSeqs)
+    const favStops = stops.filter((p) => focusSeqs.includes(p.seq))
+    const cars = stops.length
+      ? r.cars
+          .filter((v) => v.seq >= stops[0].seq && v.seq <= stops.at(-1)!.seq)
+          .sort((a, b) => a.seq - b.seq)
+      : r.cars.slice().sort((a, b) => a.seq - b.seq)
+
+    route(stops, favStops, cars)
     const offset = (s.page % Math.max(1, Math.ceil(cars.length / 2))) * 2
     cars.slice(offset, offset + 2).forEach((v, i) => {
       const y = 183 + i * 41
-      const next = fav.find((f) => f.seq >= v.seq)
+      const next = favStops.find((fs) => fs.seq >= v.seq)
       const n = stops.filter(
         (p) => p.seq > v.seq && p.seq <= Number(next?.seq),
       ).length
-      text(v.no + '  ' + short(stopName(l, v.seq)), 16, y, 20, 'left', 240)
+      text(
+        v.no + '  ' + short(stopName(allStops, v.seq, v.stopName)),
+        16,
+        y,
+        f.trackList,
+        'left',
+        250,
+      )
       text(
         [
-          next ? short(next.name) + (n ? ' ' + n + '전' : ' 도착') : '통과',
+          next ? short(next.name) + (n ? ' ' + n + '전' : ' 도착') : '',
           v.kind,
           v.seat != null ? v.seat + '석' : '',
         ]
-          .join('  ')
-          .trim(),
+          .filter(Boolean)
+          .join('  '),
         559,
         y,
-        19,
+        Math.max(14, f.trackList - 1),
         'right',
-        290,
+        280,
       )
     })
-    if (!cars.length) text('구간 내 차량 없음', 288, 198, 20, 'center')
+    if (!cars.length) text('구간 내 운행 차량 없음', 288, 198, f.trackList, 'center')
   } else if (mode === 'arrive' && r.rows?.length) {
-    const rows = r.rows,
-      first = rows[0]
+    const rows = r.rows
+    const first = rows[0]
     const row = (v: typeof first, y: number, top = false) => {
-      text(v.line, 16, y, top ? 29 : 21, 'left', 108, 1, top)
+      const sz = top ? f.arriveMain : f.arriveSub
+      text(v.line, 16, y, sz, 'left', 120, 1, top)
       text(
-        (v.away != null ? v.away + '정거장  ' : '') +
-          v.kind +
-          (v.seat != null ? ' ' + v.seat + '석' : ''),
-        129,
+        [
+          v.away != null ? v.away + '정거장' : '',
+          v.kind,
+          v.seat != null ? v.seat + '석' : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+        142,
         y,
-        top ? 22 : 18,
+        Math.max(14, sz - (top ? 6 : 2)),
         'left',
-        224,
+        215,
         0.87,
       )
-      text(eta(v), 559, y, top ? 28 : 21, 'right', 198, 1, top)
+      text(eta(v), 559, y, sz, 'right', 195, 1, top)
     }
     row(first, 81, true)
     for (let i = 0; i < 3; i++) bar(16 + i * 187, 184 + i * 187, 122, 2)
@@ -300,7 +318,7 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
           '회',
         16,
         61 + 68 * i,
-        23,
+        f.tripMain,
         'left',
         540,
         a ? 1 : 0.7,
@@ -316,24 +334,38 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
           .join(' → '),
         49,
         91 + 68 * i,
-        17,
+        f.tripSub,
         'left',
         493,
         0.8,
       )
     })
-  } else
+  } else {
     text(
-      r.warning || (r.rows || r.trips ? '조회 결과 없음' : '조회 중…'),
+      r.warning ||
+        (id
+          ? r.rows || r.trips
+            ? '조회 결과 없음'
+            : '조회 중…'
+          : '아래 검색에서 즐겨찾기를 추가하세요'),
       288,
       140,
-      22,
+      20,
       'center',
       535,
     )
-  text(s.hint, 288, 266, 17, 'center', 550, 0.78)
-  return [header, s.clock, (cfg.live ? '' : '예시  ') + '↻ ' + age + 'sec']
+  }
+
+  text(s.hint, 288, 266, 16, 'center', 550, 0.78)
+  return [header, s.clock, '↻ ' + age + 'sec']
 }
-export function heading(id: string) {
-  return id.startsWith('track:') ? line(id.split(':')[1]).name : title(id)
+
+export function heading(id: string, cfg: Settings) {
+  if (!id) return '대중교통'
+  const [mode, key] = parseEntryId(id)
+  if (mode === 'track') {
+    const t = cfg.tracks.find((x) => x.id === key)
+    return t ? t.routeName : key
+  }
+  return title(id, cfg)
 }

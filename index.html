@@ -30,50 +30,71 @@
           <h1>대중교통 알리미</h1>
           <span id="status">G2 미리보기</span>
         </div>
-        <button id="prefs">설정</button>
+        <div class="header-actions">
+          <button id="openWidget">위젯</button>
+          <button id="openSettings">설정</button>
+        </div>
       </header>
+
       <div class="grid">
-        <section>
+        <section class="preview-col">
           <div class="hud">
             <canvas width="576" height="288" aria-label="안경 화면"></canvas>
           </div>
-          <div id="controls">
-            <button data-key="back">‹ 뒤로</button
-            ><button data-key="up" aria-label="이전">↑</button
-            ><button data-key="down" aria-label="다음">↓</button
-            ><button data-key="pick" id="pick">선택</button>
-          </div>
           <p id="notice" role="status"></p>
         </section>
-        <section>
+
+        <section class="menu-col">
           <nav id="modes"></nav>
-          <div id="list"></div>
+
+          <div class="panel-section">
+            <div class="section-head">
+              <h2 id="listTitle">즐겨찾기</h2>
+              <span id="listCount" class="badge">0</span>
+            </div>
+            <div id="list"></div>
+          </div>
+
+          <div class="panel-section adder-box">
+            <div class="section-head">
+              <h2 id="adderTitle">항목 추가</h2>
+            </div>
+            <div id="adder"></div>
+          </div>
         </section>
       </div>
-      <details id="settings">
-        <summary>즐겨찾기 및 위젯 설정</summary>
+
+      <details id="widgetPanel">
+        <summary>대시보드 위젯 설정</summary>
         <div class="settings">
-          <h2>정류장과 노선</h2>
-          <input
-            id="filter"
-            type="search"
-            placeholder="정류장 또는 노선 검색"
-            aria-label="정류장 또는 노선 검색"
-          />
-          <div id="pins"></div>
-          <h2>자주 가는 경로</h2>
-          <div class="row">
-            <select id="from" aria-label="출발"></select
-            >→<select id="to" aria-label="도착"></select
-            ><button id="routeAdd">추가</button>
+          <h2>위젯 표시 대상</h2>
+          <select id="widget" aria-label="위젯 모드와 대상"></select>
+          <p>
+            기본 카드와 확장 화면은 같은 설정을 사용합니다. 바로보기는 앞 4개
+            항목을 요약합니다.
+          </p>
+          <div class="widgets">
+            <pre id="card"></pre>
+            <pre id="expanded"></pre>
           </div>
-          <div id="routes"></div>
-          <h2>사용자 지정 바로보기</h2>
-          <div class="row">
-            <select id="target" aria-label="바로보기 항목"></select
-            ><button id="add">추가</button>
+        </div>
+      </details>
+
+      <details id="settings">
+        <summary>설정 (글자 크기 · 알림 · 연결)</summary>
+        <div class="settings">
+          <div class="section-head">
+            <h2>메뉴·항목별 글자 크기 (G2 화면)</h2>
+            <button id="resetFonts" type="button" class="ghost-btn">
+              기본값 복원
+            </button>
           </div>
-          <div id="custom"></div>
+          <p>
+            슬라이더를 조절하면 상단 G2 미리보기 화면에 즉시 반영됩니다.
+          </p>
+          <div id="fontControls" class="font-grid"></div>
+
+          <h2>동작 옵션</h2>
           <label
             ><input id="start" type="checkbox" />플러그인을 열면 바로보기
             시작</label
@@ -82,18 +103,8 @@
             ><input id="alert" type="checkbox" />도착정보에서 한 정거장 전
             알림</label
           >
-          <h2>대시보드 위젯</h2>
-          <select id="widget" aria-label="위젯 모드와 대상"></select>
-          <p>
-            기본 카드와 확장 화면은 같은 설정을 사용합니다. 바로보기는 앞 4개
-            항목을 요약합니다. 설치용 위젯은 HTTPS 서버가 필요합니다.
-          </p>
-          <div class="widgets">
-            <pre id="card"></pre>
-            <pre id="expanded"></pre>
-          </div>
-          <h2>데이터 연결</h2>
-          <label><input type="checkbox" id="live" />실시간 서버 사용</label>
+
+          <h2>API 서버 연결</h2>
           <p id="endpoint"></p>
           <div id="saved" role="status"></div>
         </div>

@@ -1,0 +1,3 @@
+name = "g2-public-transit-kr-api"
+main = "worker/index.ts"
+compatibility_date = "2025-12-01"
