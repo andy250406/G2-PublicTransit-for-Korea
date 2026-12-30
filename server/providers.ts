@@ -1,11 +1,5 @@
 import { trackingFavorites } from '../src/transit.ts'
-import {
-  approaching,
-  leg,
-  ordered,
-  parseEntryId,
-  short,
-} from '../src/transit.ts'
+import { approaching, ordered, parseEntryId, short } from '../src/transit.ts'
 import type {
   Arrival,
   ArriveFav,
@@ -20,6 +14,7 @@ import type {
   TrackFav,
   Trip,
   TripFav,
+  TripEndpoint,
   Vehicle,
 } from '../src/transit.ts'
 
@@ -349,6 +344,8 @@ export async function searchStations(
             arsId: String(r.mobileNo || r.stationNo || '').trim(),
             name: String(r.stationNm || ''),
             region: String(r.regionName || r.gnm || '경기'),
+            lon: Number(r.gpsX ?? r.x ?? r.longitude) || undefined,
+            lat: Number(r.gpsY ?? r.y ?? r.latitude) || undefined,
             direction: String(r.centerYn === 'Y' ? '중앙차로' : ''),
           })),
         )
@@ -582,45 +579,109 @@ async function arriveLive(fav: ArriveFav): Promise<Result> {
   return { rows: ordered(parseGBISArrivals(d, filter)) }
 }
 
-export function parseTrips(r: Row): Trip[] {
-  if (!Array.isArray(r.result?.path)) throw Error('경로 조회 실패')
-  return r.result.path
-    .map((p: Row) => {
-      const legs: Leg[] = p.subPath
-        .map((s: Row, i: number) => {
-          const lane = s.lane?.[0]
-          const label =
-            lane?.busNo || lane?.name?.replace('수도권 ', '') || '도보'
-          const out = leg(
-            label,
-            [
-              s.startName || p.subPath[i - 1]?.endName || '출발',
-              s.endName || p.subPath[i + 1]?.startName || '목적지',
-            ],
-            +s.sectionTime,
-            s.way,
-          )
-          if (s.passStopList?.stations?.length > 1)
-            out.stops = s.passStopList.stations.map((q: Row, idx: number) => ({
-              name: q.stationName,
-              seq: idx + 1,
-              lon: +q.x,
-              lat: +q.y,
-            }))
-          return out
-        })
-        .filter((l: Leg) => l.label !== '도보' || l.minutes > 0)
-      return {
-        minutes: +p.info.totalTime,
-        legs,
-        transfers: Math.max(
-          0,
-          legs.filter((l) => l.label !== '도보').length - 1,
-        ),
-      }
+function pathPoint(name: string, seq: number, x: unknown, y: unknown): Point {
+  const lon = Number(x)
+  const lat = Number(y)
+  if (
+    x == null ||
+    y == null ||
+    !Number.isFinite(lon) ||
+    !Number.isFinite(lat) ||
+    Math.abs(lon) > 180 ||
+    Math.abs(lat) > 90 ||
+    (!lon && !lat)
+  )
+    return { name, seq }
+  return { name, seq, lon, lat }
+}
+
+export function parseTrips(
+  response: Row,
+  endpoints?: { from: TripEndpoint; to: TripEndpoint },
+): Trip[] {
+  if (!Array.isArray(response.result?.path)) throw Error('경로 조회 실패')
+  return response.result.path
+    .flatMap((path: Row): Trip[] => {
+      const sections: Row[] = path.subPath
+      const minutes = Number(path.info?.totalTime)
+      if (!Array.isArray(sections) || !Number.isFinite(minutes) || minutes <= 0)
+        return []
+      const legs = sections.flatMap((section, index): Leg[] => {
+        const lane = section.lane?.[0]
+        const type = Number(section.trafficType)
+        const duration = Number(section.sectionTime)
+        if (![1, 2, 3].includes(type) || !Number.isFinite(duration)) return []
+        if (type === 3 && duration <= 0 && !(Number(section.distance) > 0))
+          return []
+        const label =
+          type === 3
+            ? '도보'
+            : type === 2
+              ? String(lane?.busNo || '버스')
+              : String(lane?.name || '지하철').replace(/^수도권 /, '')
+        const previous = sections[index - 1]
+        const next = sections[index + 1]
+        const first = pathPoint(
+          section.startName ||
+            previous?.endName ||
+            endpoints?.from.name ||
+            '출발',
+          1,
+          section.startX ??
+            previous?.endX ??
+            (index === 0 ? endpoints?.from.lon : undefined),
+          section.startY ??
+            previous?.endY ??
+            (index === 0 ? endpoints?.from.lat : undefined),
+        )
+        const last = pathPoint(
+          section.endName || next?.startName || endpoints?.to.name || '목적지',
+          2,
+          section.endX ??
+            next?.startX ??
+            (!next ? endpoints?.to.lon : undefined),
+          section.endY ??
+            next?.startY ??
+            (!next ? endpoints?.to.lat : undefined),
+        )
+        const stations = section.passStopList?.stations
+        const stops =
+          Array.isArray(stations) && stations.length >= 2
+            ? stations.map((p: Row, i: number) =>
+                pathPoint(
+                  String(
+                    p.stationName ||
+                      (i === 0
+                        ? first.name
+                        : i === stations.length - 1
+                          ? last.name
+                          : '정류장'),
+                  ),
+                  i + 1,
+                  p.x,
+                  p.y,
+                ),
+              )
+            : [first, last]
+        return [
+          { label, stops, minutes: Math.max(0, duration), dir: section.way },
+        ]
+      })
+      if (!legs.length || !legs.some((leg) => leg.label !== '도보')) return []
+      return [
+        {
+          minutes,
+          legs,
+          transfers: Math.max(
+            0,
+            legs.filter((leg) => leg.label !== '도보').length - 1,
+          ),
+        },
+      ]
     })
-    .filter((t: Trip) => t.legs.length)
-    .sort((a: Trip, b: Trip) => a.minutes - b.minutes)
+    .sort(
+      (a: Trip, b: Trip) => a.minutes - b.minutes || a.transfers - b.transfers,
+    )
 }
 
 async function tripLive(fav: TripFav): Promise<Result> {
@@ -722,7 +783,7 @@ export async function live(id: string, cfg: Settings): Promise<Result> {
   if (mode === 'trip') {
     const fav = cfg.trips.find((t) => t.id === key)
     if (!fav) throw Error('즐겨찾기 경로 없음')
-    return tripLive(fav)
+    return fav.journey ? { trips: [fav.journey] } : tripLive(fav)
   }
   return { warning: '지원하지 않는 항목' }
 }

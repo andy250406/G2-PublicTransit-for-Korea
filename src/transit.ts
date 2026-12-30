@@ -17,6 +17,7 @@ export type StationSearchResult = {
   name: string
   direction?: string
   region?: string
+  distanceM?: number
   lat?: number
   lon?: number
 }
@@ -72,6 +73,7 @@ export type TrackFav = {
 
 export type TripEndpoint = {
   name: string
+  address?: string
   provider?: Provider
   stationId?: string
   arsId?: string
@@ -85,6 +87,7 @@ export type TripFav = {
   to: TripEndpoint
   routeId?: string
   routeName?: string
+  journey?: Trip
 }
 
 export type Vehicle = {
@@ -450,4 +453,34 @@ export function normalizeSettings(raw: unknown): Settings {
       ...(r.fonts && typeof r.fonts === 'object' ? r.fonts : {}),
     },
   }
+}
+
+// Straight-line distance in meters, using WGS84 coordinates.
+export function distanceMeters(
+  a: { lat?: number; lon?: number },
+  b: { lat?: number; lon?: number },
+): number | undefined {
+  const { lat: aLat, lon: aLon } = a
+  const { lat: bLat, lon: bLon } = b
+  if (
+    aLat == null ||
+    aLon == null ||
+    bLat == null ||
+    bLon == null ||
+    ![aLat, aLon, bLat, bLon].every(Number.isFinite) ||
+    Math.abs(aLat) > 90 ||
+    Math.abs(bLat) > 90 ||
+    Math.abs(aLon) > 180 ||
+    Math.abs(bLon) > 180 ||
+    (!aLat && !aLon) ||
+    (!bLat && !bLon)
+  )
+    return
+  const radians = Math.PI / 180
+  const h =
+    Math.sin(((bLat - aLat) * radians) / 2) ** 2 +
+    Math.cos(aLat * radians) *
+      Math.cos(bLat * radians) *
+      Math.sin(((bLon - aLon) * radians) / 2) ** 2
+  return Math.round(12742000 * Math.asin(Math.min(1, Math.sqrt(h))))
 }

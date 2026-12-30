@@ -23,6 +23,7 @@ export type Screen = {
   heading: string
   guide?: { trip: Trip; index: number; seq: number; gps: boolean }
   hint: string
+  savedJourney?: boolean
 }
 
 export function draw(canvas: HTMLCanvasElement, s: Screen) {
@@ -322,8 +323,9 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
         (a ? '▶  ' : '    ') +
           t.minutes +
           '분     ' +
-          arrival +
-          ' 도착     환승 ' +
+          (s.savedJourney
+            ? '저장 경로     환승 '
+            : arrival + ' 도착     환승 ') +
           t.transfers +
           '회',
         16,
@@ -339,7 +341,7 @@ export function draw(canvas: HTMLCanvasElement, s: Screen) {
           .map((l) =>
             l.label === '도보'
               ? l.label
-              : l.label + ' ' + short(l.stops.at(-1)!.name),
+              : l.label + ' ' + short(l.stops.at(-1)?.name || ''),
           )
           .join(' → '),
         49,

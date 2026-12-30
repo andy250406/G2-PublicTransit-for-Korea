@@ -110,6 +110,27 @@ export async function connect(
   const saved = await b.getLocalStorage('preferences_v2')
   restore(saved)
 }
+export async function currentPosition(): Promise<{ lat: number; lon: number }> {
+  if (bridge && 'flutter_inappwebview' in window) {
+    const fix = await bridge.getAppLocation({
+      accuracy: AppLocationAccuracy.High,
+      timeoutMs: 10000,
+    })
+    if (fix && Number.isFinite(fix.latitude) && Number.isFinite(fix.longitude))
+      return { lat: fix.latitude, lon: fix.longitude }
+    throw Error('Even 앱의 위치 권한을 확인한 뒤 다시 시도하세요')
+  }
+  if (!navigator.geolocation)
+    throw Error('이 환경에서 현재 위치를 확인할 수 없습니다')
+  return new Promise((resolve, reject) =>
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => resolve({ lat: coords.latitude, lon: coords.longitude }),
+      () => reject(Error('브라우저의 위치 권한을 확인한 뒤 다시 시도하세요')),
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 10000 },
+    ),
+  )
+}
+
 export async function location(callback: (a: number, b: number) => void) {
   if (!bridge) throw Error('G2 연결 필요')
   const b = bridge

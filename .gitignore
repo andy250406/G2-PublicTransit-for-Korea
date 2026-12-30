@@ -9,3 +9,6 @@ dist/
 !.env.example
 .app-build.json
 transit-preview.html
+
+.dev.vars
+.dev.vars.*

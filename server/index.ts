@@ -3,7 +3,19 @@ import { handleApiRequest } from './handler.ts'
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://localhost')
-  const response = await handleApiRequest(url)
+  const response = await handleApiRequest(
+    url,
+    req.method,
+    process.env,
+    async () => {
+      let payload = ''
+      for await (const chunk of req) {
+        payload += chunk.toString()
+        if (payload.length > 4096) throw Error('요청 크기 초과')
+      }
+      return payload
+    },
+  )
   res.statusCode = response.status
   response.headers.forEach((v, k) => res.setHeader(k, v))
   res.end(await response.text())
