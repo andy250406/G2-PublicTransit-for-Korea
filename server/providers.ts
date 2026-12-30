@@ -103,10 +103,7 @@ function encodeEucKrForm(params: Record<string, string>) {
 }
 
 function seoulBus(path: string, params: Record<string, string>, eucKr = false) {
-  const origin =
-    path === 'getStationByPos.bms'
-      ? 'https://m.bus.go.kr'
-      : 'http://m.bus.go.kr'
+  const origin = 'http://m.bus.go.kr'
   return fetchJson(origin + '/mBus/bus/' + path, {
     method: 'POST',
     headers: {
@@ -387,14 +384,20 @@ export async function nearbyStops(origin: { lat: number; lon: number }) {
       if (!Array.isArray(r.resultList) && r.resultList !== null)
         throw Error('서울 주변 정류장 조회 실패')
       return (r.resultList ?? []).flatMap((stop: Row) => {
+        const stationId = String(stop.stationId ?? '').trim()
         const arsId = String(stop.arsId ?? '').trim()
-        if (!/^\d{1,5}$/.test(arsId) || !Number(arsId) || !stop.stationNm)
+        const isGyeonggi = stationId.startsWith('2')
+        if (!stop.stationNm) return []
+        if (!isGyeonggi && (!/^\d{1,5}$/.test(arsId) || !Number(arsId)))
           return []
         return [
           {
-            provider: 'seoul',
-            stationId: String(stop.stationId ?? arsId),
-            arsId: arsId.padStart(5, '0'),
+            provider: isGyeonggi ? 'gyeonggi' : 'seoul',
+            stationId: stationId || arsId,
+            arsId:
+              /^\d{1,5}$/.test(arsId) && Number(arsId)
+                ? arsId.padStart(5, '0')
+                : '',
             name: String(stop.stationNm),
             lat: Number(stop.gpsY),
             lon: Number(stop.gpsX),
@@ -411,8 +414,8 @@ export async function nearbyStops(origin: { lat: number; lon: number }) {
       ),
       radius: '1000',
     }).then((r): StationSearchResult[] => {
-      const list = r.result?.resultMap?.list
-      if (!Array.isArray(list)) throw Error('경기 주변 정류장 조회 실패')
+      const list = r?.result?.resultMap?.list
+      if (!Array.isArray(list)) return []
       return list.flatMap((stop: Row) => {
         const stationId = String(stop.stationId ?? '')
         if (!stationId || !stop.stationNm) return []
